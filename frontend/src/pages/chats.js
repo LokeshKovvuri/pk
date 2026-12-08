@@ -3,8 +3,9 @@ import { $, actions, avatar, esc, toast } from '../ui.js';
 import { filterAndSortPeople } from '../social.js';
 
 export function mount(root, ctx) {
-  let friends = [], friendsLoaded = false, open = null, msgs = [], call = null, pendingInvite = null, threadLoading = false;
-  let threadError = '', callNotice = '';
+  let friends = [], friendsLoaded = false, open = null, msgs = [], call = null, callStarting = false;
+  let pendingInvite = null, queuedInvite = null, threadLoading = false;
+  let threadError = '', callNotice = '', disposed = false;
   const offs = [];
 
   function paint() {
@@ -113,7 +114,7 @@ export function mount(root, ctx) {
     if (old) old.remove();
     const name = call.friend ? call.friend.name : 'Friend';
     root.insertAdjacentHTML('beforeend', `<section id="call-panel" class="call-panel" role="region" aria-label="${call.mode === 'video' ? 'Video' : 'Voice'} call">
-      <div class="call-panel-head"><div><div class="call-name">${call.mode === 'video' ? 'Video' : 'Voice'} call with ${esc(name)}</div><span id="call-state" role="status" aria-live="polite">${esc(call.status)}</span></div>
+      <div class="call-panel-head"><div><div class="call-name">${call.mode === 'video' ? 'Video' : 'Voice'} call with ${esc(name)}</div><span id="call-state" role="status" aria-live="polite">${esc(call.status)}</span>${call.warning ? `<span class="call-warning">${esc(call.warning)}</span>` : ''}</div>
         <button class="call-end" data-act="hangup" aria-label="End call">End call</button></div>
       ${call.mode === 'video'
         ? `<div class="call-video-stage"><video id="remote-video" autoplay playsinline aria-label="Video from ${esc(name)}"></video>
@@ -122,13 +123,46 @@ export function mount(root, ctx) {
       <audio id="remote-audio" autoplay ${call.mode === 'video' ? 'muted' : ''}></audio>
     </section>`);
     const localVideo = $('#local-video', root), remoteVideo = $('#remote-video', root);
-    if (localVideo) localVideo.srcObject = call.local;
-    if (remoteVideo && call.remote) remoteVideo.srcObject = call.remote;
+    if (localVideo) {
+      localVideo.srcObject = call.local;
+      localVideo.play().catch(() => {});
+    }
+    if (remoteVideo && call.remote) {
+      remoteVideo.srcObject = call.remote;
+      remoteVideo.play().catch(() => setCallNotice('Your browser blocked remote video playback. Use the video play control or allow media playback for this site.'));
+    }
     const audio = $('#remote-audio', root);
-    if (audio && call.remote) audio.srcObject = call.remote;
+    if (audio && call.remote) {
+      audio.srcObject = call.remote;
+      audio.play().catch(() => setCallNotice('Your browser blocked remote audio playback. Allow audio playback for this site and try again.'));
+    }
+  }
+
+  function sendCallEvent(event) {
+    if (!ctx.sendSocket(event)) {
+      throw new Error('The call signaling connection is unavailable. Check your connection and try the call again.');
+    }
+  }
+
+  function failedConnectionMessage() {
+    return call && call.turnConfigured
+      ? 'Could not establish the call. Check your network and TURN service settings.'
+      : 'Could not establish a direct call. Check your network; restrictive networks may require TURN. STUN-only calls work when network conditions allow.';
+  }
+
+  function failCall(message) {
+    if (!call) return;
+    endCall();
+    setCallNotice(message);
+    toast(message);
   }
 
   async function createCall(friendshipId, mode, role) {
+    if (!ctx.isSocketOpen()) {
+      const error = new Error('The call signaling connection is unavailable. Check your connection and try the call again.');
+      setCallNotice(error.message);
+      throw error;
+    }
     if (!navigator.mediaDevices || !window.RTCPeerConnection) {
       const error = new Error('Calls need a supported browser and a secure HTTPS connection.');
       setCallNotice(error.message);
@@ -137,23 +171,32 @@ export function mount(root, ctx) {
     setCallNotice(`Allow microphone${mode === 'video' ? ' and camera' : ''} access to start your call.`);
     let local, peer;
     try {
-      const { ice_servers } = await api('/calls/config');
+      const { ice_servers, warning = '' } = await api('/calls/config');
+      if (disposed) throw new Error('The call was canceled because you left the chat.');
       local = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
+      if (disposed) throw new Error('The call was canceled because you left the chat.');
+      if (!ctx.isSocketOpen()) throw new Error('The call signaling connection is unavailable. Check your connection and try the call again.');
       peer = new RTCPeerConnection({ iceServers: ice_servers });
       call = {
         friendship_id: friendshipId, mode, role, local, peer, remote: new MediaStream(), candidates: [],
         status: role === 'caller' ? 'Calling\u2026 Waiting for your friend.' : 'Connecting your call.',
-        friend: friends.find(f => f.friendship_id === friendshipId)?.user
+        friend: friends.find(f => f.friendship_id === friendshipId)?.user,
+        warning, turnConfigured: ice_servers.some(server =>
+          (Array.isArray(server.urls) ? server.urls : [server.urls]).some(url => url.startsWith('turn:') || url.startsWith('turns:')))
       };
       local.getTracks().forEach(track => peer.addTrack(track, local));
       peer.ontrack = event => {
+        if (!call || call.peer !== peer) return;
         const stream = event.streams[0];
         if (stream) stream.getTracks().forEach(track => call && call.remote.addTrack(track));
         else if (call) call.remote.addTrack(event.track);
         callPanel();
       };
       peer.onicecandidate = event => {
-        if (event.candidate && call) ctx.sendSocket({ type: 'call_signal', friendship_id: friendshipId, signal: { type: 'candidate', candidate: event.candidate } });
+        if (!event.candidate || !call || call.peer !== peer) return;
+        try {
+          sendCallEvent({ type: 'call_signal', friendship_id: friendshipId, signal: { type: 'candidate', candidate: event.candidate } });
+        } catch (error) { failCall(error.message); }
       };
       peer.onconnectionstatechange = () => {
         if (!call || call.peer !== peer) return;
@@ -162,19 +205,18 @@ export function mount(root, ctx) {
           connecting: 'Connecting\u2026',
           connected: 'Connected',
           disconnected: 'Connection interrupted. Reconnecting\u2026',
-          failed: 'The connection failed. Check your network and try again.',
+          failed: failedConnectionMessage(),
           closed: 'Call ended.'
         }[peer.connectionState] || 'Connecting\u2026';
         call.status = status;
         const state = $('#call-state', root);
         if (state) state.textContent = status;
         if (peer.connectionState === 'failed') {
-          setCallNotice(status);
-          endCall();
+          failCall(status);
         } else if (peer.connectionState === 'closed') endCall(false);
       };
       callPanel();
-      setCallNotice('');
+      setCallNotice(warning);
       return call;
     } catch (error) {
       if (peer) peer.close();
@@ -183,7 +225,9 @@ export function mount(root, ctx) {
         ? `Microphone${mode === 'video' ? ' and camera' : ''} access was blocked. Allow access in your browser settings and try again.`
         : error.name === 'NotFoundError'
           ? `No microphone${mode === 'video' ? ' or camera' : ''} was found. Connect a device and try again.`
-          : error.message || 'Could not start the call. Try again.';
+          : error.name === 'NotReadableError'
+            ? `The microphone${mode === 'video' ? ' or camera' : ''} is unavailable or already in use. Close other apps using it and try again.`
+            : error.message || 'Could not start the call. Try again.';
       call = null;
       setCallNotice(message);
       throw error;
@@ -192,32 +236,51 @@ export function mount(root, ctx) {
 
   async function sendOffer() {
     if (!call) return;
-    const offer = await call.peer.createOffer();
-    await call.peer.setLocalDescription(offer);
-    ctx.sendSocket({ type: 'call_signal', friendship_id: call.friendship_id, signal: { type: 'offer', sdp: offer.sdp } });
+    const activeCall = call;
+    try {
+      const offer = await activeCall.peer.createOffer();
+      if (call !== activeCall) return;
+      await activeCall.peer.setLocalDescription(offer);
+      if (call !== activeCall) return;
+      sendCallEvent({ type: 'call_signal', friendship_id: activeCall.friendship_id, signal: { type: 'offer', sdp: offer.sdp } });
+    } catch (error) {
+      if (call === activeCall) throw error;
+    }
   }
 
-  async function applyPendingCandidates() {
-    if (!call || !call.peer.remoteDescription) return;
-    for (const candidate of call.candidates.splice(0)) await call.peer.addIceCandidate(candidate);
+  async function applyPendingCandidates(activeCall) {
+    if (call !== activeCall || !activeCall.peer.remoteDescription) return;
+    for (const candidate of activeCall.candidates.splice(0)) {
+      await activeCall.peer.addIceCandidate(candidate);
+      if (call !== activeCall) return;
+    }
   }
 
   async function receiveSignal(event) {
-    if (!call || call.friendship_id !== event.friendship_id) return;
+    const activeCall = call;
+    if (!activeCall || activeCall.friendship_id !== event.friendship_id) return;
     const signal = event.signal;
-    if (signal.type === 'offer' && call.role === 'receiver') {
-      await call.peer.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
-      await applyPendingCandidates();
-      const answer = await call.peer.createAnswer();
-      await call.peer.setLocalDescription(answer);
-      ctx.sendSocket({ type: 'call_signal', friendship_id: call.friendship_id, signal: { type: 'answer', sdp: answer.sdp } });
-    } else if (signal.type === 'answer' && call.role === 'caller') {
-      await call.peer.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
-      await applyPendingCandidates();
-    } else if (signal.type === 'candidate' && signal.candidate) {
-      const candidate = new RTCIceCandidate(signal.candidate);
-      if (call.peer.remoteDescription) await call.peer.addIceCandidate(candidate);
-      else call.candidates.push(candidate);
+    try {
+      if (signal.type === 'offer' && activeCall.role === 'receiver') {
+        await activeCall.peer.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
+        if (call !== activeCall) return;
+        await applyPendingCandidates(activeCall);
+        if (call !== activeCall) return;
+        const answer = await activeCall.peer.createAnswer();
+        if (call !== activeCall) return;
+        await activeCall.peer.setLocalDescription(answer);
+        if (call !== activeCall) return;
+        sendCallEvent({ type: 'call_signal', friendship_id: activeCall.friendship_id, signal: { type: 'answer', sdp: answer.sdp } });
+      } else if (signal.type === 'answer' && activeCall.role === 'caller') {
+        await activeCall.peer.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
+        if (call === activeCall) await applyPendingCandidates(activeCall);
+      } else if (signal.type === 'candidate' && signal.candidate) {
+        const candidate = new RTCIceCandidate(signal.candidate);
+        if (activeCall.peer.remoteDescription) await activeCall.peer.addIceCandidate(candidate);
+        else activeCall.candidates.push(candidate);
+      }
+    } catch (error) {
+      if (call === activeCall) throw error;
     }
   }
 
@@ -225,16 +288,20 @@ export function mount(root, ctx) {
     if (!call) return;
     const current = call;
     call = null;
-    if (notify) ctx.sendSocket({ type: 'call_end', friendship_id: current.friendship_id, mode: current.mode });
+    const delivered = !notify || ctx.sendSocket({ type: 'call_end', friendship_id: current.friendship_id, mode: current.mode });
     current.peer.close();
     current.local.getTracks().forEach(track => track.stop());
     $('#call-panel', root)?.remove();
-    if (notify) setCallNotice('Call ended.');
+    if (notify) setCallNotice(delivered ? 'Call ended.' : 'Call ended on this device, but the signaling connection is unavailable.');
   }
 
   function showIncoming(event) {
+    if (!friendsLoaded) {
+      queuedInvite = event;
+      return;
+    }
     const friend = friends.find(f => f.friendship_id === event.friendship_id && f.user.id === event.from_id);
-    if (!friend || call || pendingInvite) {
+    if (!friend || call || callStarting || pendingInvite) {
       ctx.sendSocket({ type: 'call_decline', friendship_id: event.friendship_id, mode: event.mode });
       return;
     }
@@ -249,18 +316,26 @@ export function mount(root, ctx) {
     else if (message.sender_id !== ctx.user.id && !open) toast('New message');
   }));
   offs.push(ctx.bus.on('socket-open', () => { if (open) loadThread().catch(() => {}); }));
+  offs.push(ctx.bus.on('socket-close', () => {
+    if (call && call.peer.connectionState !== 'connected') {
+      failCall('The call signaling connection was lost before the call connected. Check your connection and try again.');
+    }
+  }));
   offs.push(ctx.bus.on('call_invite', event => showIncoming(event)));
   offs.push(ctx.bus.on('call_accept', event => {
     if (call && call.role === 'caller' && call.friendship_id === event.friendship_id) {
       call.status = 'Accepted. Connecting\u2026';
       callPanel();
-      sendOffer().catch(error => { setCallNotice(error.message); toast(error.message); endCall(); });
+      sendOffer().catch(error => failCall(error.message));
     }
   }));
   offs.push(ctx.bus.on('call_decline', event => {
     if (call && call.friendship_id === event.friendship_id) { setCallNotice('Your friend declined the call.'); toast('Call declined'); endCall(false); }
   }));
-  offs.push(ctx.bus.on('call_signal', event => receiveSignal(event).catch(error => { setCallNotice(error.message); toast(error.message); endCall(); })));
+  offs.push(ctx.bus.on('call_signal', event => receiveSignal(event).catch(error => failCall(error.message))));
+  offs.push(ctx.bus.on('call_error', event => {
+    if (call && call.friendship_id === event.friendship_id) failCall(event.message || 'The call could not be delivered.');
+  }));
   offs.push(ctx.bus.on('call_end', event => {
     if (call && call.friendship_id === event.friendship_id) { setCallNotice('Your friend ended the call.'); toast('Call ended'); endCall(false); }
   }));
@@ -274,26 +349,35 @@ export function mount(root, ctx) {
     if (act === 'open') return thread(friends.find(f => f.friendship_id === +b.dataset.id));
     if (act === 'back') return list();
     if (act === 'call-audio' || act === 'call-video') {
-      if (call) return toast('Finish the current call first.');
+      if (call || callStarting) return toast('Finish the current call first.');
       const mode = act === 'call-video' ? 'video' : 'audio';
-      await createCall(open.friendship_id, mode, 'caller');
-      ctx.sendSocket({ type: 'call_invite', friendship_id: open.friendship_id, mode });
+      callStarting = true;
+      try {
+        await createCall(open.friendship_id, mode, 'caller');
+        sendCallEvent({ type: 'call_invite', friendship_id: open.friendship_id, mode });
+      } catch (error) {
+        if (call) failCall(error.message);
+        throw error;
+      } finally { callStarting = false; }
       return;
     }
     if (act === 'accept-call' && pendingInvite) {
       const invite = pendingInvite;
       pendingInvite = null;
       $('#call-invite', root)?.remove();
-      try { await createCall(invite.friendship_id, invite.mode, 'receiver'); }
-      catch (error) {
-        ctx.sendSocket({ type: 'call_decline', friendship_id: invite.friendship_id, mode: invite.mode });
+      callStarting = true;
+      try {
+        await createCall(invite.friendship_id, invite.mode, 'receiver');
+        sendCallEvent({ type: 'call_accept', friendship_id: invite.friendship_id, mode: invite.mode });
+      } catch (error) {
+        if (call) failCall(error.message);
+        else ctx.sendSocket({ type: 'call_decline', friendship_id: invite.friendship_id, mode: invite.mode });
         throw error;
-      }
-      ctx.sendSocket({ type: 'call_accept', friendship_id: invite.friendship_id, mode: invite.mode });
+      } finally { callStarting = false; }
       return;
     }
     if (act === 'decline-call' && pendingInvite) {
-      ctx.sendSocket({ type: 'call_decline', friendship_id: pendingInvite.friendship_id, mode: pendingInvite.mode });
+      sendCallEvent({ type: 'call_decline', friendship_id: pendingInvite.friendship_id, mode: pendingInvite.mode });
       pendingInvite = null;
       $('#call-invite', root)?.remove();
       return;
@@ -317,11 +401,16 @@ export function mount(root, ctx) {
     const initial = friends.find(friend => friend.friendship_id === ctx.friendshipId);
     if (initial) thread(initial);
     else list();
+    const invite = queuedInvite || ctx.incomingCallInvite;
+    queuedInvite = null;
+    if (invite) showIncoming(invite);
   }).catch(e => {
     friendsLoaded = true;
     toast(e.message);
+    const invite = queuedInvite || ctx.incomingCallInvite;
+    if (invite) ctx.sendSocket({ type: 'call_decline', friendship_id: invite.friendship_id, mode: invite.mode });
     root.innerHTML = `<div class="social-page"><div class="empty" role="alert">Couldn\u2019t load your chats. ${esc(e.message)}</div></div>`;
   });
   list();
-  return () => { endCall(); offs.forEach(off => off()); };
+  return () => { disposed = true; endCall(); offs.forEach(off => off()); };
 }

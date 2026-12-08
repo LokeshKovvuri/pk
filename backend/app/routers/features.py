@@ -296,12 +296,14 @@ def dispatch_due_for_all_users() -> None:
 def calls_config(user: User = Depends(current_user)):
     settings = get_settings()
     servers = [{"urls": "stun:stun.l.google.com:19302"}]
+    warning = ""
     if settings.turn_urls:
         if not settings.turn_username or not settings.turn_credential:
-            raise HTTPException(503, "TURN_URLS requires TURN_USERNAME and TURN_CREDENTIAL.")
-        servers.append({"urls": settings.turn_urls, "username": settings.turn_username,
-                        "credential": settings.turn_credential})
-    return {"ice_servers": servers}
+            warning = "TURN is configured without credentials. Calls will try STUN only; restrictive networks may require TURN credentials."
+        else:
+            servers.append({"urls": settings.turn_urls, "username": settings.turn_username,
+                            "credential": settings.turn_credential})
+    return {"ice_servers": servers, "warning": warning}
 
 
 @router.get("/admin/reports", response_model=list[AdminReportOut])

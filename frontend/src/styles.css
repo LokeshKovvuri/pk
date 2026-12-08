@@ -129,6 +129,9 @@ main:has(.social-page){max-width:880px}
 .status-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--brand)}
 .friend-card .act{align-items:center}
 .friend-card .act .del{margin-left:0}
+.friend-open{display:flex;align-items:center;gap:12px;width:100%;padding:0;border:0;background:none;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.friend-open .t,.friend-open .meta{display:block}
+.friend-open:focus-visible{outline:3px solid var(--brand);outline-offset:4px;border-radius:12px}
 .request-card{margin:0 0 10px}
 .search-result{margin:10px 0 0}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -152,6 +155,7 @@ main:has(.social-page){max-width:880px}
 .call-panel{position:fixed;inset:14px;z-index:40;display:flex;flex-direction:column;gap:14px;width:min(900px,calc(100% - 28px));height:min(820px,calc(100% - 28px));margin:auto;padding:18px;background:var(--card);border:1px solid var(--line);border-radius:26px;box-shadow:0 20px 70px rgba(0,0,0,.4)}
 .call-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .call-name{font-size:18px;font-weight:800}.call-panel-head [role=status]{display:block;margin-top:2px;color:var(--mute);font-size:14px}
+.call-warning{display:block;margin-top:4px;color:var(--warn);font-size:13px}
 .call-end{flex:none;min-height:44px;padding:10px 16px;border:0;border-radius:99px;background:var(--bad);color:var(--onbrand);font:inherit;font-weight:700;cursor:pointer}
 .call-video-stage{position:relative;flex:1;min-height:0;overflow:hidden;border-radius:20px;background:#07110f}
 .call-video-stage #remote-video{width:100%;height:100%;object-fit:contain}

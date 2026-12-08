@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterAndSortPeople } from '../src/social.js';
+import { filterAndSortPeople, friendCardMarkup } from '../src/social.js';
 
 const people = [
   { friendship_id: 3, user: { name: 'Zoe Park', username: 'zoe', status: 'Traveling' } },
@@ -17,4 +17,24 @@ test('friend results are alphabetized without mutating the source list', () => {
   assert.deepEqual(filterAndSortPeople(people).map(person => person.friendship_id), [2, 1, 3]);
   assert.deepEqual(people.map(person => person.friendship_id), [3, 1, 2]);
   assert.deepEqual(filterAndSortPeople(people, 'not here'), []);
+});
+
+test('friend cards use the friend identity as an accessible chat action and retain account actions', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = String(value); } }) };
+  try {
+    const markup = friendCardMarkup({
+      friendship_id: 7,
+      user: { id: 9, name: 'Alex Kim', username: 'alexk', status: 'At work' }
+    });
+    assert.match(markup, /data-chat-id="7"/);
+    assert.match(markup, /<button[^>]+data-act="open-chat"[^>]+aria-label="Open chat with Alex Kim"/);
+    assert.doesNotMatch(markup, />Message</);
+    assert.match(markup, /data-act="unfriend"/);
+    assert.match(markup, /data-act="block"/);
+    assert.match(markup, /data-act="report"/);
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+  }
 });

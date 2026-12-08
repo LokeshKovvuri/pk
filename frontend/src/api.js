@@ -57,17 +57,26 @@ export async function downloadFile(path, filename) {
 }
 
 /** Live updates (chat). Reconnects automatically with backoff. Returns a function that closes it. */
-export function openSocket(onMessage, onOpen) {
+export function openSocket(onMessage, onOpen, onClose) {
   const origin = (BASE || location.origin).replace(/^http/, 'ws');
   let ws, closed = false, tries = 0;
   const connect = () => {
     ws = new WebSocket(`${origin}/ws?token=${encodeURIComponent(token)}`);
     ws.onopen = () => { tries = 0; onOpen && onOpen(); };
     ws.onmessage = e => { try { onMessage(JSON.parse(e.data)); } catch { /* ignore */ } };
-    ws.onclose = () => { if (!closed) setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++)); };
+    ws.onclose = () => {
+      if (closed) return;
+      onClose && onClose();
+      setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++));
+    };
   };
   connect();
   const close = () => { closed = true; ws && ws.close(); };
-  close.send = value => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value)); };
+  close.isOpen = () => !!ws && ws.readyState === WebSocket.OPEN;
+  close.send = value => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify(value));
+    return true;
+  };
   return close;
 }

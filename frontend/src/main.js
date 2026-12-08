@@ -20,7 +20,7 @@ const bus = {
   emit(type, data) { (listeners[type] || []).forEach(fn => fn(data)); }
 };
 
-let user, tab = 'promises', cleanup, closeSocket;
+let user, tab = 'promises', cleanup, closeSocket, pendingCallInvite = null;
 
 async function refreshHeader() {
   try {
@@ -40,6 +40,12 @@ function logout() {
 
 const ctx = { get user() { return user; }, bus, refreshHeader, logout, go: t => show(t),
   sendSocket: event => closeSocket && closeSocket.send(event),
+  isSocketOpen: () => !!closeSocket && closeSocket.isOpen(),
+  takeIncomingCallInvite: () => {
+    const invite = pendingCallInvite;
+    pendingCallInvite = null;
+    return invite;
+  },
   setUser: u => { user = u; $('#hi').textContent = `Hi ${u.name.split(' ')[0]}`; } };
 
 function show(t) {
@@ -66,7 +72,14 @@ function startApp(u) {
   </main>
   <nav class="nav" aria-label="Main">${tabs.map(([k, l]) => `<button data-t="${k}">${l}</button>`).join('')}</nav>`;
   $('.nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.t); });
-  closeSocket = openSocket(m => bus.emit(m.type, m), () => bus.emit('socket-open'));
+  closeSocket = openSocket(m => {
+    if (m.type === 'call_invite' && tab !== 'chats') {
+      pendingCallInvite = m;
+      show('chats');
+      return;
+    }
+    bus.emit(m.type, m);
+  }, () => bus.emit('socket-open'), () => bus.emit('socket-close'));
   refreshHeader();
   show(tab);
   checkAlerts().catch(() => {});

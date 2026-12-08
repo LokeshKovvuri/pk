@@ -95,6 +95,16 @@ async def ws_endpoint(ws: WebSocket, token: str = ""):
                     continue
                 if event["type"] == "call_invite":
                     if call:
+                        await ws.send_json({
+                            "type": "call_error", "friendship_id": friendship_id,
+                            "message": "A call with this friend is already in progress.",
+                        })
+                        continue
+                    if not manager.conns.get(peer_id):
+                        await ws.send_json({
+                            "type": "call_error", "friendship_id": friendship_id,
+                            "message": "Your friend is offline. They need to be connected to receive a call.",
+                        })
                         continue
                     call = (uid, peer_id, event["mode"], now + 120, False)
                     _calls[friendship_id] = call
