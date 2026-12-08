@@ -15,6 +15,8 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), d
     user = db.get(User, uid) if uid else None
     if not user:
         raise HTTPException(401, "Please sign in again.")
+    if user.is_suspended:
+        raise HTTPException(403, "This account is suspended.")
     return user
 
 

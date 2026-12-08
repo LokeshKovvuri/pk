@@ -9,15 +9,16 @@ export function setToken(t) {
   if (t) localStorage.setItem('pk-token', t); else localStorage.removeItem('pk-token');
 }
 
-export async function api(path, { method = 'GET', body } = {}) {
+export async function api(path, { method = 'GET', body, headers = {}, contentType } = {}) {
   // Free hosts put idle servers to sleep; tell the user why the first request is slow.
   const wake = setTimeout(() => toast('Waking the server, this can take up to a minute...', 8000), 4000);
   let res;
   try {
     res = await fetch(BASE + '/api' + path, {
       method,
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body)
+      headers: { ...(body instanceof Blob ? (contentType ? { 'Content-Type': contentType } : {}) : { 'Content-Type': contentType || 'application/json' }),
+        ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body)
     });
   } catch {
     throw new Error('Cannot reach the server. Check your connection.');
@@ -40,6 +41,21 @@ export async function api(path, { method = 'GET', body } = {}) {
   return res.status === 204 ? null : res.json();
 }
 
+export async function downloadFile(path, filename) {
+  const res = await fetch(BASE + '/api' + path, {
+    headers: token ? { Authorization: 'Bearer ' + token } : {}
+  });
+  if (!res.ok) {
+    let message = 'Could not download the file.';
+    try { message = (await res.json()).detail || message; } catch { /* use the safe default */ }
+    throw new Error(message);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Live updates (chat). Reconnects automatically with backoff. Returns a function that closes it. */
 export function openSocket(onMessage, onOpen) {
   const origin = (BASE || location.origin).replace(/^http/, 'ws');
@@ -51,5 +67,7 @@ export function openSocket(onMessage, onOpen) {
     ws.onclose = () => { if (!closed) setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++)); };
   };
   connect();
-  return () => { closed = true; ws && ws.close(); };
+  const close = () => { closed = true; ws && ws.close(); };
+  close.send = value => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value)); };
+  return close;
 }

@@ -5,3 +5,4 @@ pydantic>=2.6
 pyjwt>=2.8
 psycopg[binary]>=3.1
 alembic>=1.13
+pywebpush>=2.0,<3

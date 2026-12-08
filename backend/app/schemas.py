@@ -1,7 +1,7 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
 
 
 def _iso(d: Optional[datetime]) -> Optional[str]:
@@ -35,6 +35,15 @@ class ResetIn(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class PasswordResetRequestIn(BaseModel):
+    email: str = Field(max_length=120)
+
+
+class PasswordResetConfirmIn(BaseModel):
+    token: str = Field(min_length=32, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class UserOut(ORM):
     id: int
     username: str
@@ -52,12 +61,15 @@ class MeOut(UserOut):
     email: str
     blocked_count: int = 0
     status_until: UTC = None
+    streak_goal: int = 7
+    is_admin: bool = False
 
 
 class MeUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=40)
     status: Optional[str] = Field(default=None, max_length=100)
     status_hours: Optional[int] = Field(default=None, ge=0, le=168)  # 0 or missing = never clears
+    streak_goal: Optional[int] = Field(default=None, ge=1, le=365)
 
 
 # ---- promises
@@ -72,6 +84,15 @@ class PromiseIn(BaseModel):
     note: str = Field(default="", max_length=140)
     due: Optional[date] = None
     repeat: Repeat = ""
+    category: str = Field(default="", max_length=32)
+    priority: Literal["low", "normal", "high"] = "normal"
+    remind_at: Optional[datetime] = None
+    group_id: Optional[int] = None
+
+    @field_validator("remind_at")
+    @classmethod
+    def normalize_reminder(cls, value: Optional[datetime]) -> Optional[datetime]:
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value and value.tzinfo else value
 
 
 class PromiseUpdate(BaseModel):
@@ -81,6 +102,15 @@ class PromiseUpdate(BaseModel):
     note: Optional[str] = Field(default=None, max_length=140)
     due: Optional[date] = None
     repeat: Optional[Repeat] = None
+    category: Optional[str] = Field(default=None, max_length=32)
+    priority: Optional[Literal["low", "normal", "high"]] = None
+    remind_at: Optional[datetime] = None
+    group_id: Optional[int] = None
+
+    @field_validator("remind_at")
+    @classmethod
+    def normalize_reminder(cls, value: Optional[datetime]) -> Optional[datetime]:
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value and value.tzinfo else value
 
 
 class CloseIn(BaseModel):
@@ -94,6 +124,10 @@ class PromiseOut(ORM):
     person: str
     note: str
     due: Optional[date]
+    category: str
+    priority: str
+    remind_at: UTC
+    group_id: Optional[int]
     repeat: str
     status: str
     late: bool
@@ -187,3 +221,55 @@ class SharedOut(BaseModel):
     closed_at: UTC
     from_user: UserOut
     to_user: UserOut
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=20, max_length=200)
+    auth: str = Field(min_length=8, max_length=100)
+
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str = Field(pattern=r"^https://", max_length=2048)
+    keys: PushKeys
+
+
+class GroupIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class GroupInviteIn(BaseModel):
+    user_id: int
+
+
+class GroupOut(BaseModel):
+    id: int
+    name: str
+    owner_id: int
+    member_count: int
+    created_at: UTC
+
+
+class GroupMemberOut(BaseModel):
+    user: UserOut
+    status: str
+    invited_by_id: int
+
+
+class GroupDetailOut(GroupOut):
+    members: list[GroupMemberOut]
+
+
+class AttachmentOut(BaseModel):
+    id: int
+    filename: str
+    content_type: str
+    created_at: UTC
+
+
+class AdminReportOut(BaseModel):
+    id: int
+    reporter_id: int
+    kind: str
+    target_id: int
+    status: str
+    created_at: UTC

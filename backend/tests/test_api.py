@@ -85,8 +85,13 @@ def test_friends_chat_feed_shared(client):
     assert client.post(f"/api/posts/{post['id']}/like", headers=hc).status_code == 404
     assert client.post(f"/api/posts/{post['id']}/like", headers=hb).json() == {"liked": False, "likes": 0}
 
-    # shared promises: only the recipient can confirm
+    # shared promises require acceptance, completion submission, and recipient confirmation
     sp = client.post("/api/shared", headers=ha, json={"friendship_id": fid, "text": "Bring the book"}).json()
+    assert sp["status"] == "pending"
+    assert client.post(f"/api/shared/{sp['id']}/complete", headers=ha).status_code == 409
+    assert client.post(f"/api/shared/{sp['id']}/accept", headers=ha).status_code == 404
+    assert client.post(f"/api/shared/{sp['id']}/accept", headers=hb).json()["status"] == "accepted"
+    assert client.post(f"/api/shared/{sp['id']}/complete", headers=ha).json()["status"] == "awaiting_confirmation"
     assert client.post(f"/api/shared/{sp['id']}/close", headers=ha, json={"status": "kept"}).status_code == 404
     done = client.post(f"/api/shared/{sp['id']}/close", headers=hb, json={"status": "kept"}).json()
     assert done["status"] == "kept"
@@ -138,3 +143,194 @@ def test_stories_views_and_status(client):
     forever = client.patch("/api/me", headers=ha, json={"status": "Busy", "status_hours": 0}).json()
     assert forever["status"] == "Busy" and forever["status_until"] is None
     assert client.patch("/api/me", headers=ha, json={"status": ""}).json()["status"] == ""
+
+
+def test_private_groups_and_group_promises(client):
+    ha, _ = register(client, "groupowner")
+    hb, _ = register(client, "groupfriend")
+    hc, _ = register(client, "groupstranger")
+    fid = _befriend(client, ha, hb, "groupfriend")
+    owner_id = client.get("/api/me", headers=ha).json()["id"]
+    friend_id = client.get("/api/me", headers=hb).json()["id"]
+
+    group = client.post("/api/groups", headers=ha, json={"name": "Small circle"}).json()
+    assert group["member_count"] == 1
+    assert client.post(f"/api/groups/{group['id']}/members", headers=ha, json={"user_id": friend_id}).status_code == 201
+    invite = client.get("/api/groups/invitations", headers=hb).json()[0]
+    assert invite["group"]["id"] == group["id"]
+    assert client.get("/api/groups", headers=hb).json() == []
+    assert client.post(f"/api/groups/invitations/{invite['id']}/accept", headers=hb).status_code == 204
+    assert client.get(f"/api/groups/{group['id']}", headers=hb).json()["member_count"] == 2
+
+    promise = client.post("/api/promises", headers=ha, json={
+        "direction": "mine", "text": "Finish the draft", "person": "Friend",
+        "category": "Work", "priority": "high", "group_id": group["id"],
+        "remind_at": "2026-12-09T10:00:00+05:30",
+    })
+    assert promise.status_code == 201, promise.text
+    data = promise.json()
+    assert data["category"] == "Work" and data["priority"] == "high" and data["group_id"] == group["id"]
+    assert data["remind_at"] == "2026-12-09T04:30:00Z"
+    assert data["id"] in [p["id"] for p in client.get("/api/promises", headers=hb).json()]
+    assert client.get("/api/promises", headers=hc).json() == []
+    assert client.patch(f"/api/promises/{data['id']}", headers=hb, json={"text": "changed"}).status_code == 404
+    assert client.delete(f"/api/friends/{fid}", headers=ha).status_code == 204
+    assert data["id"] not in [p["id"] for p in client.get("/api/promises", headers=hb).json()]
+    assert owner_id != friend_id and fid > 0
+
+
+def test_completion_proof_and_exports(client):
+    h, _ = register(client, "proofowner")
+    other, _ = register(client, "proofother")
+    p = client.post("/api/promises", headers=h, json={
+        "direction": "mine", "text": "Send the report", "person": "Sam",
+        "due": "2026-12-14", "category": "Work", "priority": "high",
+    }).json()
+    assert client.post(f"/api/promises/{p['id']}/attachments", headers={**h, "Content-Type": "image/png"},
+                       content=b"\x89PNG\r\n\x1a\nproof").status_code == 409
+    client.post(f"/api/promises/{p['id']}/close", headers=h, json={"status": "kept"})
+    upload = client.post(f"/api/promises/{p['id']}/attachments",
+                         headers={**h, "Content-Type": "image/png", "X-File-Name": "done%20proof.png"},
+                         content=b"\x89PNG\r\n\x1a\nproof")
+    assert upload.status_code == 201, upload.text
+    attachment = upload.json()
+    assert attachment["filename"] == "done proof.png"
+    assert client.get(f"/api/promises/{p['id']}/attachments", headers=other).status_code == 404
+    downloaded = client.get(f"/api/promises/{p['id']}/attachments/{attachment['id']}", headers=h)
+    assert downloaded.status_code == 200 and downloaded.content.endswith(b"proof")
+    assert downloaded.headers["x-content-type-options"] == "nosniff"
+    invalid = client.post(f"/api/promises/{p['id']}/attachments",
+                          headers={**h, "Content-Type": "image/png"}, content=b"not a png")
+    assert invalid.status_code == 415
+    client.post("/api/promises", headers=h, json={
+        "direction": "mine", "text": "Calendar entry", "person": "Sam", "due": "2026-12-14",
+    })
+
+    csv_export = client.get("/api/promises/export.csv", headers=h)
+    assert "priority,category" in csv_export.text and "Send the report" in csv_export.text
+    calendar = client.get("/api/promises/export.ics", headers=h)
+    assert calendar.status_code == 200 and "SUMMARY:Calendar entry" in calendar.text
+
+
+def test_email_password_reset_is_single_use(client, monkeypatch):
+    from app.config import get_settings
+    from app.routers import auth
+
+    h, _ = register(client, "mailreset")
+    settings = get_settings()
+    monkeypatch.setattr(settings, "smtp_host", "mail.example.test")
+    monkeypatch.setattr(settings, "smtp_port", 587)
+    monkeypatch.setattr(settings, "smtp_user", "user")
+    monkeypatch.setattr(settings, "smtp_password", "password")
+    monkeypatch.setattr(settings, "smtp_from", "Promise Keeper <noreply@example.test>")
+    monkeypatch.setattr(settings, "frontend_url", "https://app.example.test")
+    messages = []
+
+    class FakeSMTP:
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def starttls(self): pass
+        def login(self, *args): pass
+        def send_message(self, message): messages.append(message)
+
+    monkeypatch.setattr(auth.smtplib, "SMTP", FakeSMTP)
+    sent = client.post("/api/auth/password-reset/request", json={"email": "MAILRESET@example.com"})
+    assert sent.status_code == 202 and len(messages) == 1
+    import re
+    token = re.search(r"#reset=([^\s]+)", messages[0].get_content()).group(1)
+    reset = client.post("/api/auth/password-reset/confirm", json={"token": token, "new_password": "updated-pass-123"})
+    assert reset.status_code == 204
+    assert client.post("/api/auth/login", json={"email": "mailreset@example.com", "password": "updated-pass-123"}).status_code == 200
+    assert client.post("/api/auth/password-reset/confirm", json={"token": token, "new_password": "another-pass-123"}).status_code == 400
+
+
+def test_push_subscription_and_admin_moderation(client, monkeypatch):
+    from app.config import get_settings
+
+    admin_headers, _ = register(client, "moderator")
+    author_headers, _ = register(client, "reportauthor")
+    reporter_headers, _ = register(client, "reporter")
+    post = client.post("/api/posts", headers=author_headers, json={"text": "Reported post"}).json()
+    report = client.post("/api/reports", headers=reporter_headers,
+                         json={"kind": "post", "target_id": post["id"]})
+    assert report.status_code == 201
+    settings = get_settings()
+    monkeypatch.setattr(settings, "admin_emails", {"moderator@example.com"})
+    assert client.get("/api/me", headers=admin_headers).json()["is_admin"] is True
+    assert client.get("/api/admin/reports", headers=reporter_headers).status_code == 403
+    reports = client.get("/api/admin/reports", headers=admin_headers).json()
+    assert len(reports) == 1 and reports[0]["target_id"] == post["id"]
+    assert client.post(f"/api/admin/reports/{reports[0]['id']}/resolve", headers=admin_headers,
+                       json={"action": "remove"}).status_code == 204
+    assert client.get("/api/feed", headers=author_headers).json()["posts"] == []
+    suspended_headers, _ = register(client, "suspendeduser")
+    suspended_id = client.get("/api/me", headers=suspended_headers).json()["id"]
+    assert client.post("/api/reports", headers=reporter_headers,
+                       json={"kind": "user", "target_id": suspended_id}).status_code == 201
+    report = client.get("/api/admin/reports", headers=admin_headers).json()[0]
+    assert client.post(f"/api/admin/reports/{report['id']}/resolve", headers=admin_headers,
+                       json={"action": "remove"}).status_code == 204
+    assert client.get("/api/me", headers=suspended_headers).status_code == 403
+
+    endpoint = "https://push.example.test/device/1"
+    assert client.post("/api/push/subscriptions", headers=author_headers, json={
+        "endpoint": endpoint, "keys": {"p256dh": "p" * 24, "auth": "a" * 12}
+    }).status_code == 201
+    assert client.delete("/api/push/subscriptions", headers=author_headers, params={"endpoint": endpoint}).status_code == 204
+
+
+def test_due_push_dispatch_sends_once(client, monkeypatch):
+    from datetime import datetime, timezone
+    import sys
+    from types import SimpleNamespace
+    from app.config import get_settings
+    from app.db import SessionLocal
+    from app.models import Promise
+
+    h, _ = register(client, "pushrecipient")
+    settings = get_settings()
+    monkeypatch.setattr(settings, "vapid_public_key", "public")
+    monkeypatch.setattr(settings, "vapid_private_key", "private")
+    monkeypatch.setattr(settings, "vapid_claim_email", "mailto:admin@example.test")
+    sent = []
+    class FakePushError(Exception): pass
+    monkeypatch.setitem(sys.modules, "pywebpush", SimpleNamespace(
+        WebPushException=FakePushError,
+        webpush=lambda **kwargs: sent.append(kwargs),
+    ))
+    endpoint = "https://push.example.test/device/pushrecipient"
+    assert client.post("/api/push/subscriptions", headers=h, json={
+        "endpoint": endpoint, "keys": {"p256dh": "p" * 24, "auth": "a" * 12}
+    }).status_code == 201
+    promise = client.post("/api/promises", headers=h, json={
+        "direction": "mine", "text": "Push me", "person": "Sam",
+        "remind_at": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+    }).json()
+    response = client.post("/api/notifications/dispatch-due", headers=h)
+    assert response.status_code == 200 and response.json() == {"sent": 1}
+    assert sent[0]["subscription_info"]["endpoint"] == endpoint
+    with SessionLocal() as db:
+        row = db.get(Promise, promise["id"])
+        first_date = row.last_reminded_on
+    assert client.post("/api/notifications/dispatch-due", headers=h).json() == {"sent": 0}
+    with SessionLocal() as db:
+        assert db.get(Promise, promise["id"]).last_reminded_on == first_date
+
+
+def test_websocket_call_signaling_requires_friendship(client):
+    ha, _ = register(client, "caller")
+    hb, _ = register(client, "callee")
+    _, _ = register(client, "outsider")
+    fid = _befriend(client, ha, hb, "callee")
+    token_a = ha["Authorization"].split()[1]
+    token_b = hb["Authorization"].split()[1]
+    with client.websocket_connect(f"/ws?token={token_a}") as caller, \
+         client.websocket_connect(f"/ws?token={token_b}") as callee:
+        caller.send_json({"type": "call_invite", "friendship_id": fid, "mode": "video"})
+        invite = callee.receive_json()
+        assert invite == {"type": "call_invite", "friendship_id": fid, "from_id": client.get("/api/me", headers=ha).json()["id"], "mode": "video"}
+        callee.send_json({"type": "call_accept", "friendship_id": fid, "mode": "video"})
+        assert caller.receive_json()["type"] == "call_accept"
+        caller.send_json({"type": "call_signal", "friendship_id": fid, "signal": {"type": "offer", "sdp": "offer"}})
+        assert callee.receive_json()["signal"]["sdp"] == "offer"
