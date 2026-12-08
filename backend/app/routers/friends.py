@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import blocked_between, current_user, friendship_between, membership, pair_ids
-from ..models import Block, Friendship, FriendRequest, Message, Report, SharedPromise, User
+from ..models import (AccountabilityGroup, Block, Friendship, FriendRequest, GroupMembership,
+                      Message, Post, Report, SharedPromise, User)
 from ..schemas import BlockIn, FriendOut, ReportIn, RequestOut, RequestsOut, UserOut, UsernameIn
 
 router = APIRouter(tags=["friends"])
@@ -17,6 +18,21 @@ def _users(db: Session, ids: set[int]) -> dict[int, User]:
 def _drop_friendship(db: Session, f: Friendship) -> None:
     db.execute(delete(Message).where(Message.friendship_id == f.id))
     db.execute(delete(SharedPromise).where(SharedPromise.friendship_id == f.id))
+    pair = {f.user_a_id, f.user_b_id}
+    memberships = db.scalars(select(GroupMembership).where(GroupMembership.user_id.in_(pair))).all()
+    groups_by_user: dict[int, set[int]] = {uid: set() for uid in pair}
+    for row in memberships:
+        if row.status == "accepted":
+            groups_by_user[row.user_id].add(row.group_id)
+        elif row.invited_by_id in pair:
+            db.delete(row)
+    shared_group_ids = groups_by_user[f.user_a_id] & groups_by_user[f.user_b_id]
+    if shared_group_ids:
+        owners = dict(db.execute(select(AccountabilityGroup.id, AccountabilityGroup.owner_id)
+                                 .where(AccountabilityGroup.id.in_(shared_group_ids))).all())
+        for row in memberships:
+            if row.group_id in shared_group_ids and row.user_id != owners[row.group_id]:
+                db.delete(row)
     db.delete(f)
 
 
@@ -114,6 +130,14 @@ def clear_blocks(user: User = Depends(current_user), db: Session = Depends(get_d
 
 @router.post("/reports", status_code=201)
 def report(data: ReportIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    target_model = {"post": Post, "user": User, "message": Message}[data.kind]
+    if not db.get(target_model, data.target_id):
+        raise HTTPException(404, "Report target not found")
+    if data.kind == "user" and data.target_id == user.id:
+        raise HTTPException(400, "You cannot report your own account.")
+    if db.scalar(select(Report.id).where(Report.reporter_id == user.id, Report.kind == data.kind,
+                                        Report.target_id == data.target_id, Report.status == "open")):
+        return {"ok": True}
     db.add(Report(reporter_id=user.id, kind=data.kind, target_id=data.target_id))
     db.commit()
     return {"ok": True}

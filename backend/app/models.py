@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, reconstructor
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -22,6 +22,8 @@ class User(Base):
     status_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # when the status clears itself
     password_hash: Mapped[str] = mapped_column(String(300))
     recovery_hash: Mapped[str] = mapped_column(String(300))
+    is_suspended: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    streak_goal: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     @reconstructor
@@ -40,6 +42,14 @@ class Promise(Base):
     person: Mapped[str] = mapped_column(String(40))
     note: Mapped[str] = mapped_column(String(140), default="")
     due: Mapped[date | None] = mapped_column(Date, nullable=True)
+    category: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    priority: Mapped[str] = mapped_column(String(6), default="normal", server_default="normal")
+    remind_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_reminded_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("accountability_groups.id", name="fk_promises_group_id_accountability_groups"),
+        nullable=True, index=True
+    )
     repeat: Mapped[str] = mapped_column(String(8), default="")
     status: Mapped[str] = mapped_column(String(6), default="open")
     late: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -114,7 +124,7 @@ class SharedPromise(Base):
     to_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     text: Mapped[str] = mapped_column(String(120))
     due: Mapped[date | None] = mapped_column(Date, nullable=True)
-    status: Mapped[str] = mapped_column(String(6), default="open")
+    status: Mapped[str] = mapped_column(String(24), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -125,4 +135,59 @@ class Report(Base):
     reporter_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     kind: Mapped[str] = mapped_column(String(10))
     target_id: Mapped[int] = mapped_column()
+    status: Mapped[str] = mapped_column(String(12), default="open", server_default="open")
+    moderator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="fk_reports_moderator_id_users"), nullable=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    endpoint_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    endpoint: Mapped[str] = mapped_column(Text)
+    keys: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PromiseAttachment(Base):
+    __tablename__ = "promise_attachments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    promise_id: Mapped[int] = mapped_column(ForeignKey("promises.id"), index=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(180))
+    content_type: Mapped[str] = mapped_column(String(80))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AccountabilityGroup(Base):
+    __tablename__ = "accountability_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GroupMembership(Base):
+    __tablename__ = "group_memberships"
+    __table_args__ = (UniqueConstraint("group_id", "user_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("accountability_groups.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    invited_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

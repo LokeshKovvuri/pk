@@ -1,7 +1,7 @@
 # Promise Keeper
 
 Track promises you make and promises made to you, see how reliable everyone is, and share it with friends
-(chat, feed, 24-hour stories, promises you confirm for each other).
+(chat, feed, 24-hour stories, accepted-and-confirmed shared promises, and private accountability groups).
 
 **Stack:** Python 3.12 + FastAPI + SQLAlchemy + **PostgreSQL** with Alembic migrations (SQLite also works for quick local tests) / vanilla-JS web app built with Vite.
 In production one Docker container serves both the API and the web app.
@@ -17,13 +17,13 @@ promise-keeper/
 │   │   ├── db.py            # engine + session (PostgreSQL, or SQLite for quick tests)
 │   │   ├── migrate.py       # creates the database if missing + applies migrations on start
 │   │   ├── manage.py        # commands: create-db, migrate, revision, downgrade, current
-│   │   ├── models.py        # tables: users, promises, friendships, messages, posts, ...
+│   │   ├── models.py        # users, promises, groups, proof attachments, push subscriptions, ...
 │   │   ├── schemas.py       # request/response validation (pydantic)
 │   │   ├── security.py      # password hashing (PBKDF2), JWT, recovery keys
 │   │   ├── deps.py          # current-user dependency, friendship/block helpers
 │   │   ├── stats.py         # reliability statistics, recurring-promise dates
 │   │   ├── ws.py            # WebSocket hub for live chat
-│   │   └── routers/         # auth, promises, friends, chat, posts, shared
+│   │   └── routers/         # auth, promises, friends, chat, posts, shared, feature integrations
 │   ├── migrations/          # Alembic: env.py + versions/0001_initial_schema.py (your table history)
 │   ├── alembic.ini
 │   ├── tests/               # pytest (+ checks that models and migrations match): auth, privacy, friends, chat (WebSocket), feed, shared, block
@@ -37,7 +37,7 @@ promise-keeper/
 │   │   ├── api.js           # fetch wrapper + auto-reconnecting WebSocket
 │   │   ├── ui.js            # helpers (escape, dates, toast, tap-to-confirm)
 │   │   ├── styles.css
-│   │   └── pages/           # auth, promises, insights, feed, chats, shared, friends, me
+│   │   └── pages/           # auth, promises, insights, feed, chats, groups, admin, shared, friends, me
 │   ├── package.json
 │   └── vite.config.js       # dev proxy to the backend
 ├── Dockerfile               # builds web app + runs API
@@ -115,11 +115,16 @@ Build with `VITE_API_URL=https://your-api.onrender.com npm run build`, host `fro
 - Login and password-reset attempts are throttled per email (in memory, resets on restart).
 - Every query is scoped to the signed-in user; friends-only content is checked on the server (see tests).
 - The app refuses to start in `ENV=production` without a custom `SECRET_KEY`.
-- Password reset uses a **recovery key** shown once at sign-up, because there is no email service. Add one (Resend, Brevo, SMTP) if you want email resets.
+- The recovery key shown once at sign-up remains available. Email reset links are single-use and expire; configure SMTP and `FRONTEND_URL` before requesting email delivery.
+- Proof attachments are private to their owner and limited to 5 MB (JPEG, PNG, WebP, or PDF); files are stored in the database, not a public URL.
+- Accountability group promises are visible only to accepted group members; membership changes and invites are checked against friendships on the server.
+- Moderation access is granted only to addresses in `ADMIN_EMAILS`. Removing a reported user suspends the account rather than deleting its records.
 
 ## Known limits / next steps
 - The WebSocket hub is in memory: one server process only (fine for free tiers). Use Redis pub/sub to scale out.
+- PWA push requires a browser that supports Push, user permission, and your own VAPID public/private keys. When configured, this single-process server checks due reminders every 15 minutes; without VAPID configuration, reminders are limited to local browser notifications.
+- Voice/video uses WebRTC media with the existing authenticated WebSocket for friendship-checked signaling. A public STUN server is the default; configure a TURN service (`TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`) for restrictive NATs. TURN is not bundled.
+- Email reset delivery requires your SMTP provider (`SMTP_HOST`, `SMTP_FROM`, optionally `SMTP_USER`/`SMTP_PASSWORD`) and `FRONTEND_URL`; no provider or credentials are bundled.
+- Proof files are stored in PostgreSQL, so plan database capacity and backups; no external object-storage service is configured.
 - Migrations that rename or drop columns need a careful look: review every generated file before committing it (Alembic cannot always tell a rename from a drop + add).
-- No photo uploads (needs object storage). No push notifications when the app is closed (needs a push service + VAPID keys).
 - Back up the database yourself (Neon/Supabase dashboards or `pg_dump`); free tiers may not include backups.
-- Moderation: reports are stored in the `reports` table; build an admin view or review them with SQL.

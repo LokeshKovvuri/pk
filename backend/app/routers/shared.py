@@ -30,8 +30,44 @@ def list_shared(user: User = Depends(current_user), db: Session = Depends(get_db
 def create_shared(data: SharedIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     f = membership(db, user, data.friendship_id)
     other = f.user_b_id if f.user_a_id == user.id else f.user_a_id
-    r = SharedPromise(friendship_id=f.id, from_id=user.id, to_id=other, text=data.text.strip(), due=data.due)
+    r = SharedPromise(friendship_id=f.id, from_id=user.id, to_id=other, text=data.text.strip(), due=data.due, status="pending")
     db.add(r)
+    db.commit()
+    return _out(db, [r])[0]
+
+
+@router.post("/shared/{sid}/accept", response_model=SharedOut)
+def accept_shared(sid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r = db.get(SharedPromise, sid)
+    if not r or r.to_id != user.id:
+        raise HTTPException(404, "Promise not found")
+    if r.status != "pending":
+        raise HTTPException(409, "This promise is no longer awaiting acceptance.")
+    r.status = "accepted"
+    db.commit()
+    return _out(db, [r])[0]
+
+
+@router.post("/shared/{sid}/decline", response_model=SharedOut)
+def decline_shared(sid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r = db.get(SharedPromise, sid)
+    if not r or r.to_id != user.id:
+        raise HTTPException(404, "Promise not found")
+    if r.status != "pending":
+        raise HTTPException(409, "This promise is no longer awaiting acceptance.")
+    r.status, r.closed_at = "declined", utcnow()
+    db.commit()
+    return _out(db, [r])[0]
+
+
+@router.post("/shared/{sid}/complete", response_model=SharedOut)
+def complete_shared(sid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r = db.get(SharedPromise, sid)
+    if not r or r.from_id != user.id:
+        raise HTTPException(404, "Promise not found")
+    if r.status != "accepted":
+        raise HTTPException(409, "Only an accepted promise can be submitted for confirmation.")
+    r.status, r.closed_at = "awaiting_confirmation", utcnow()
     db.commit()
     return _out(db, [r])[0]
 
@@ -39,11 +75,11 @@ def create_shared(data: SharedIn, user: User = Depends(current_user), db: Sessio
 @router.post("/shared/{sid}/close", response_model=SharedOut)
 def close_shared(sid: int, data: CloseIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     r = db.get(SharedPromise, sid)
-    if not r or r.to_id != user.id:  # only the person the promise was made to can confirm it
+    if not r or r.to_id != user.id:  # only the recipient can confirm completion
         raise HTTPException(404, "Promise not found")
-    if r.status != "open":
-        raise HTTPException(409, "Already closed")
-    r.status, r.closed_at = data.status, utcnow()
+    if r.status != "awaiting_confirmation":
+        raise HTTPException(409, "The other person must submit this promise for confirmation first.")
+    r.status = data.status
     db.commit()
     return _out(db, [r])[0]
 

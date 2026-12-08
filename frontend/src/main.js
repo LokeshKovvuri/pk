@@ -8,9 +8,11 @@ import * as insights from './pages/insights.js';
 import * as feed from './pages/feed.js';
 import * as hub from './pages/hub.js';
 import * as me from './pages/me.js';
+import * as groups from './pages/groups.js';
+import * as admin from './pages/admin.js';
 
-const PAGES = { promises, insights, feed, chats: hub, me };
-const TABS = [['promises', 'Promises'], ['insights', 'Insights'], ['feed', 'Feed'], ['chats', 'Chats'], ['me', 'Me']];
+const PAGES = { promises, insights, feed, chats: hub, groups, admin, me };
+const TABS = [['promises', 'Promises'], ['insights', 'Insights'], ['feed', 'Feed'], ['chats', 'Chats'], ['groups', 'Groups'], ['me', 'Me']];
 
 const listeners = {};
 const bus = {
@@ -36,7 +38,9 @@ function logout() {
   location.reload();
 }
 
-const ctx = { get user() { return user; }, bus, refreshHeader, logout, go: t => show(t), setUser: u => { user = u; $('#hi').textContent = `Hi ${u.name.split(' ')[0]}`; } };
+const ctx = { get user() { return user; }, bus, refreshHeader, logout, go: t => show(t),
+  sendSocket: event => closeSocket && closeSocket.send(event),
+  setUser: u => { user = u; $('#hi').textContent = `Hi ${u.name.split(' ')[0]}`; } };
 
 function show(t) {
   tab = t;
@@ -52,6 +56,7 @@ function show(t) {
 
 function startApp(u) {
   user = u;
+  const tabs = u.is_admin ? [...TABS.slice(0, -1), ['admin', 'Admin'], TABS[TABS.length - 1]] : TABS;
   $('#app').innerHTML = `<main>
     <div class="hd"><div class="b" style="align-items:center;gap:14px">
       <div class="ring" id="ring"><div id="pct">\u2013</div></div>
@@ -59,17 +64,19 @@ function startApp(u) {
     </div></div>
     <div id="page"></div>
   </main>
-  <nav class="nav" aria-label="Main">${TABS.map(([k, l]) => `<button data-t="${k}">${l}</button>`).join('')}</nav>`;
+  <nav class="nav" aria-label="Main">${tabs.map(([k, l]) => `<button data-t="${k}">${l}</button>`).join('')}</nav>`;
   $('.nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.t); });
   closeSocket = openSocket(m => bus.emit(m.type, m), () => bus.emit('socket-open'));
   refreshHeader();
   show(tab);
   checkAlerts().catch(() => {});
-  setInterval(() => checkAlerts().catch(() => {}), 30 * 60 * 1000);
+  setInterval(() => checkAlerts().catch(() => {}), 5 * 60 * 1000);
 }
 
 async function boot() {
   applyTheme();
+  if (new URLSearchParams(location.hash.slice(1)).has('reset') ||
+      new URLSearchParams(location.search).has('reset')) setToken(null);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
