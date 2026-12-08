@@ -1,12 +1,13 @@
 import * as chats from './chats.js';
+import * as groups from './groups.js';
 import * as shared from './shared.js';
 import * as friends from './friends.js';
 
-const SUBS = { chats, shared, friends };
+const SUBS = { chats, groups, shared, friends };
 let sub = 'chats'; // remembered while the app is open
 
 export function mount(root, ctx) {
-  root.innerHTML = `<div class="seg"><button data-s="chats">Chats</button><button data-s="shared">Shared</button><button data-s="friends">Friends</button></div><div id="hubbody"></div>`;
+  root.innerHTML = `<div class="seg"><button data-s="chats">Chats</button><button data-s="groups">Groups</button><button data-s="shared">Shared</button><button data-s="friends">Friends</button></div><div id="hubbody"></div>`;
   let cleanup;
   function show(s, friendshipId = null, incomingCallInvite = null) {
     cleanup && cleanup();

@@ -23,3 +23,10 @@ export function friendCardMarkup(friend) {
       <button class="del" data-act="report" data-id="${user.id}">Report</button></div>
   </article>`;
 }
+
+export function chatFriendCardMarkup(friend) {
+  const { friendship_id: id, user } = friend;
+  return `<article class="p friend-card chat-friend-card" data-chat-id="${id}" role="button" tabindex="0" aria-label="Open chat with ${attr(user.name)}">
+    <div class="person-main">${avatar(user.name, 48)}<div class="grow"><div class="t">${esc(user.name)}</div><div class="meta">@${esc(user.username)}</div>${user.status ? `<div class="friend-status"><span class="status-dot" aria-hidden="true"></span>${esc(user.status)}</div>` : ''}</div></div>
+  </article>`;
+}
