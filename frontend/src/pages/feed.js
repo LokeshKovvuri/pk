@@ -6,6 +6,7 @@ const STORY_MS = 5000;
 
 export function mount(root, ctx) {
   let data = { stories: [], posts: [] }, kind = 'post', bg = 'teal', timer, viewer = null, order = [];
+  let loaded = false, loading = false, feedError = '', disposed = false;
 
   const unseen = g => (g.items.some(s => !s.viewed) ? 1 : 0);
   function groups() {
@@ -25,16 +26,42 @@ export function mount(root, ctx) {
 
   function draw() {
     const gs = groups(), isStory = kind === 'story';
-    $('#fl', root).innerHTML = `<div class="stories">
+    const stories = gs.map(g => `<button class="sb" data-act="open" data-g="${g.author.id}" aria-label="View ${attr(g.author.name)}'s ${g.items.length === 1 ? 'story' : `${g.items.length} stories`}">
+      <div class="ringw ${unseen(g) ? 'new' : ''}">${avatar(g.author.name, 52)}</div><span>${g.author.id === ctx.user.id ? 'Your story' : esc(g.author.name.split(' ')[0])}</span></button>`).join('');
+    $('#fl', root).setAttribute('aria-busy', String(loading));
+    $('#fl', root).innerHTML = `${feedError ? `<div class="feed-error" role="alert">${esc(feedError)} <button type="button" data-act="refresh">Try again</button></div>` : ''}
+      <div class="stories" aria-label="Stories">
       <button class="sb" data-act="addstory" aria-label="Add a story"><div class="addb">+</div><span>Add story</span></button>
-      ${gs.map(g => `<button class="sb" data-act="open" data-g="${g.author.id}"><div class="ringw ${unseen(g) ? 'new' : ''}">${avatar(g.author.name, 52)}</div><span>${g.author.id === ctx.user.id ? 'Your story' : esc(g.author.name.split(' ')[0])}</span></button>`).join('')}</div>
-      <div class="group">Friends</div>${data.posts.length ? data.posts.map(postCard).join('') : '<div class="empty">No posts yet. Add friends to see their updates.</div>'}`;
+      ${stories || (!loaded ? '<span class="meta" role="status">Loading stories\u2026</span>' : '')}</div>
+      <div class="group">Friends</div>${!loaded
+        ? '<div class="empty" role="status">Loading your feed\u2026</div>'
+        : data.posts.length ? data.posts.map(postCard).join('')
+          : '<div class="empty">No posts yet. Add friends to see their updates.</div>'}`;
     $('#bgrow', root).hidden = !isStory;
-    root.querySelectorAll('#bgrow button').forEach(b => b.classList.toggle('on', b.dataset.b === bg));
+    root.querySelectorAll('#bgrow button').forEach(b => {
+      const selected = b.dataset.b === bg;
+      b.classList.toggle('on', selected);
+      b.setAttribute('aria-pressed', String(selected));
+    });
     $('#pk', root).value = kind;
+    const refresh = root.querySelector('[data-act="refresh"]');
+    if (refresh) refresh.disabled = loading;
   }
 
-  async function load() { data = await api('/feed'); draw(); }
+  async function load() {
+    loading = true;
+    feedError = '';
+    draw();
+    try {
+      data = await api('/feed');
+      loaded = true;
+    } catch {
+      feedError = 'Could not load your feed. Check your connection and try again.';
+    } finally {
+      loading = false;
+      if (!disposed) draw();
+    }
+  }
 
   /* ---- story viewer ---- */
   const ov = () => $('#sv', root);
@@ -117,6 +144,6 @@ export function mount(root, ctx) {
     }
   });
 
-  load().catch(e => toast(e.message));
-  return () => { clearTimeout(timer); document.removeEventListener('keydown', onKey); };
+  load();
+  return () => { disposed = true; clearTimeout(timer); document.removeEventListener('keydown', onKey); };
 }

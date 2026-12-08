@@ -5,7 +5,7 @@ import { chatFriendCardMarkup, filterAndSortPeople } from '../social.js';
 export function mount(root, ctx) {
   let friends = [], friendsLoaded = false, open = null, msgs = [], call = null, callStarting = false;
   let pendingInvite = null, queuedInvite = null, threadLoading = false;
-  let threadError = '', callNotice = '', disposed = false;
+  let threadError = '', friendsError = '', callNotice = '', disposed = false;
   const offs = [];
   const attachmentUrls = new Map();
   const friendAvatarUrls = new Set();
@@ -92,6 +92,8 @@ export function mount(root, ctx) {
     $('#chat-count', root).textContent = String(matches.length);
     list.innerHTML = !friendsLoaded
       ? '<div class="empty">Loading your chats\u2026</div>'
+      : friendsError
+        ? `<div class="empty" role="alert">${esc(friendsError)}<br><button type="button" data-act="retry-friends">Try again</button></div>`
       : matches.length
       ? matches.map(chatFriendCardMarkup).join('')
       : friends.length
@@ -105,7 +107,7 @@ export function mount(root, ctx) {
     root.innerHTML = `<div class="social-page">
       <header class="social-intro"><h1>Chats</h1><p>Your conversations, all in one place.</p></header>
       <section class="social-section" aria-labelledby="chats-title">
-        <div class="social-section-head"><div><h2 id="chats-title">Your people</h2><p class="sub">Choose a friend to message or call.</p></div><span id="chat-count" class="social-count"></span></div>
+        <div class="social-section-head"><div><h2 id="chats-title">Your people</h2><p class="sub">Choose a friend to message or call.</p></div><div class="chat-list-actions"><span id="chat-count" class="social-count"></span><button type="button" class="find-friends-link" data-act="find-friends">Find friends</button></div></div>
         <label class="sr-only" for="chat-search">Search friends to chat with</label>
         <input id="chat-search" type="search" placeholder="Search by name, username, or status" autocomplete="off" aria-controls="chat-list">
         <div id="chat-list" class="social-grid" aria-live="polite"></div>
@@ -144,6 +146,29 @@ export function mount(root, ctx) {
     loadThread().catch(e => toast(e.message));
     loadFriendAvatar(f);
     if (call) callPanel();
+  }
+
+  async function loadFriends() {
+    friendsLoaded = false;
+    friendsError = '';
+    renderFriendList();
+    try {
+      friends = await api('/friends');
+      friendsLoaded = true;
+      const initial = friends.find(friend => friend.friendship_id === ctx.friendshipId);
+      if (initial) thread(initial);
+      else list();
+      const invite = queuedInvite || ctx.incomingCallInvite;
+      queuedInvite = null;
+      if (invite) showIncoming(invite);
+    } catch {
+      friendsLoaded = true;
+      friendsError = 'Could not load your chats. Check your connection and try again.';
+      const invite = queuedInvite || ctx.incomingCallInvite;
+      queuedInvite = null;
+      if (invite) ctx.sendSocket({ type: 'call_decline', friendship_id: invite.friendship_id, mode: invite.mode });
+      list();
+    }
   }
 
   function setCallNotice(message) {
@@ -423,6 +448,8 @@ export function mount(root, ctx) {
   });
   actions(root, async (act, b) => {
     if (act === 'back') return list();
+    if (act === 'find-friends') { ctx.bus.emit('open-friends'); return; }
+    if (act === 'retry-friends') return loadFriends();
     if (act === 'call-audio' || act === 'call-video') {
       if (call || callStarting) return toast('Finish the current call first.');
       const mode = act === 'call-video' ? 'video' : 'audio';
@@ -501,22 +528,7 @@ export function mount(root, ctx) {
     }
   });
 
-  api('/friends').then(f => {
-    friends = f;
-    friendsLoaded = true;
-    const initial = friends.find(friend => friend.friendship_id === ctx.friendshipId);
-    if (initial) thread(initial);
-    else list();
-    const invite = queuedInvite || ctx.incomingCallInvite;
-    queuedInvite = null;
-    if (invite) showIncoming(invite);
-  }).catch(e => {
-    friendsLoaded = true;
-    toast(e.message);
-    const invite = queuedInvite || ctx.incomingCallInvite;
-    if (invite) ctx.sendSocket({ type: 'call_decline', friendship_id: invite.friendship_id, mode: invite.mode });
-    root.innerHTML = `<div class="social-page"><div class="empty" role="alert">Couldn\u2019t load your chats. ${esc(e.message)}</div></div>`;
-  });
+  loadFriends();
   list();
   return () => {
     disposed = true;
