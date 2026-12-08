@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { $, actions, avatar, esc, toast } from '../ui.js';
-import { filterAndSortPeople } from '../social.js';
+import { chatFriendCardMarkup, filterAndSortPeople } from '../social.js';
 
 export function mount(root, ctx) {
   let friends = [], friendsLoaded = false, open = null, msgs = [], call = null, callStarting = false;
@@ -42,13 +42,6 @@ export function mount(root, ctx) {
     }
   }
 
-  function friendMarkup(f) {
-    return `<article class="p friend-card">
-      <div class="person-main">${avatar(f.user.name, 48)}<div class="grow"><div class="t">${esc(f.user.name)}</div><div class="meta">@${esc(f.user.username)}</div>${f.user.status ? `<div class="friend-status"><span class="status-dot" aria-hidden="true"></span>${esc(f.user.status)}</div>` : ''}</div></div>
-      <div class="act"><button class="keep" data-act="open" data-id="${f.friendship_id}" aria-label="Open chat with ${esc(f.user.name)}">Message</button></div>
-    </article>`;
-  }
-
   function renderFriendList() {
     const list = $('#chat-list', root);
     if (!list) return;
@@ -57,7 +50,7 @@ export function mount(root, ctx) {
     list.innerHTML = !friendsLoaded
       ? '<div class="empty">Loading your chats\u2026</div>'
       : matches.length
-      ? matches.map(friendMarkup).join('')
+      ? matches.map(chatFriendCardMarkup).join('')
       : friends.length
         ? '<div class="empty">No conversations match that search.</div>'
         : '<div class="empty"><b>No chats yet</b><br>Add a friend to start a private conversation.</div>';
@@ -344,9 +337,21 @@ export function mount(root, ctx) {
   root.addEventListener('submit', e => {
     if (e.target.id === 'chat-compose') e.preventDefault();
   });
-  root.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'ci') { e.preventDefault(); root.querySelector('[data-act="send"]').click(); } });
+  root.addEventListener('click', e => {
+    const card = e.target.closest('.chat-friend-card[data-chat-id]');
+    if (!card || !root.contains(card) || e.target.closest('button, a, input, select, textarea, [contenteditable="true"]')) return;
+    const friend = friends.find(f => f.friendship_id === Number(card.dataset.chatId));
+    if (friend) thread(friend);
+  });
+  root.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'ci') { e.preventDefault(); root.querySelector('[data-act="send"]').click(); return; }
+    const card = e.target.closest('.chat-friend-card[data-chat-id]');
+    if (!card || e.target !== card || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    const friend = friends.find(f => f.friendship_id === Number(card.dataset.chatId));
+    if (friend) thread(friend);
+  });
   actions(root, async (act, b) => {
-    if (act === 'open') return thread(friends.find(f => f.friendship_id === +b.dataset.id));
     if (act === 'back') return list();
     if (act === 'call-audio' || act === 'call-video') {
       if (call || callStarting) return toast('Finish the current call first.');

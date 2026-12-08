@@ -129,6 +129,8 @@ main:has(.social-page){max-width:880px}
 .status-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--brand)}
 .friend-card .act{align-items:center}
 .friend-card .act .del{margin-left:0}
+.chat-friend-card{cursor:pointer}
+.chat-friend-card:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
 .friend-open{display:flex;align-items:center;gap:12px;width:100%;padding:0;border:0;background:none;color:inherit;text-align:left;font:inherit;cursor:pointer}
 .friend-open .t,.friend-open .meta{display:block}
 .friend-open:focus-visible{outline:3px solid var(--brand);outline-offset:4px;border-radius:12px}

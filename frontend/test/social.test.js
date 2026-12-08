@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterAndSortPeople, friendCardMarkup } from '../src/social.js';
+import { chatFriendCardMarkup, filterAndSortPeople, friendCardMarkup } from '../src/social.js';
 
 const people = [
   { friendship_id: 3, user: { name: 'Zoe Park', username: 'zoe', status: 'Traveling' } },
@@ -33,6 +33,25 @@ test('friend cards use the friend identity as an accessible chat action and reta
     assert.match(markup, /data-act="unfriend"/);
     assert.match(markup, /data-act="block"/);
     assert.match(markup, /data-act="report"/);
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+  }
+});
+
+test('chat friend rows open chats without a Message button and are keyboard-accessible', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = String(value); } }) };
+  try {
+    const markup = chatFriendCardMarkup({
+      friendship_id: 7,
+      user: { id: 9, name: 'Alex Kim', username: 'alexk', status: 'At work' }
+    });
+    assert.match(markup, /data-chat-id="7"/);
+    assert.match(markup, /role="button" tabindex="0" aria-label="Open chat with Alex Kim"/);
+    assert.match(markup, />Alex Kim</);
+    assert.doesNotMatch(markup, />Message</);
+    assert.doesNotMatch(markup, /<button/);
   } finally {
     if (originalDocument === undefined) delete globalThis.document;
     else globalThis.document = originalDocument;

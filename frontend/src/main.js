@@ -8,11 +8,10 @@ import * as insights from './pages/insights.js';
 import * as feed from './pages/feed.js';
 import * as hub from './pages/hub.js';
 import * as me from './pages/me.js';
-import * as groups from './pages/groups.js';
 import * as admin from './pages/admin.js';
 
-const PAGES = { promises, insights, feed, chats: hub, groups, admin, me };
-const TABS = [['promises', 'Promises'], ['insights', 'Insights'], ['feed', 'Feed'], ['chats', 'Chats'], ['groups', 'Groups'], ['me', 'Me']];
+const PAGES = { promises, insights, feed, chats: hub, admin, me };
+const TABS = [['promises', 'Promises'], ['insights', 'Insights'], ['feed', 'Feed'], ['chats', 'Chats'], ['me', 'Me']];
 
 const listeners = {};
 const bus = {
