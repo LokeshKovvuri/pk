@@ -1,5 +1,5 @@
-import { api } from '../api.js';
-import { $, actions, avatar, esc, toast } from '../ui.js';
+import { api, apiBlob } from '../api.js';
+import { $, actions, attr, avatar, esc, toast } from '../ui.js';
 import { chatFriendCardMarkup, filterAndSortPeople } from '../social.js';
 
 export function mount(root, ctx) {
@@ -7,12 +7,55 @@ export function mount(root, ctx) {
   let pendingInvite = null, queuedInvite = null, threadLoading = false;
   let threadError = '', callNotice = '', disposed = false;
   const offs = [];
+  const attachmentUrls = new Map();
+  const friendAvatarUrls = new Set();
+
+  function clearAttachmentUrls() {
+    attachmentUrls.forEach(url => URL.revokeObjectURL(url));
+    attachmentUrls.clear();
+  }
+
+  async function loadFriendAvatar(friend) {
+    if (!friend.user.avatar_url || friend.user.avatarObjectUrl) return;
+    try {
+      const blob = await apiBlob(`/users/${friend.user.id}/avatar`);
+      if (disposed) return;
+      const url = URL.createObjectURL(blob);
+      friend.user.avatarObjectUrl = url;
+      friendAvatarUrls.add(url);
+      if (open && open.friendship_id === friend.friendship_id) {
+        const slot = $('#chat-avatar', root);
+        if (slot) slot.innerHTML = avatar(friend.user.name, 48, url);
+      }
+    } catch (error) { toast(error.message); }
+  }
+
+  function messageContent(message) {
+    if (message.kind === 'location' && Number.isFinite(message.latitude) && Number.isFinite(message.longitude)) {
+      const coordinates = `${message.latitude.toFixed(5)}, ${message.longitude.toFixed(5)}`;
+      const mapUrl = `https://maps.google.com/?q=${encodeURIComponent(`${message.latitude},${message.longitude}`)}`;
+      return `<span class="location-share">One-time location: <a href="${attr(mapUrl)}" target="_blank" rel="noopener noreferrer">${esc(coordinates)} <span class="sr-only">(opens map in a new tab)</span></a></span>`;
+    }
+    if (message.kind === 'attachment' && message.attachment) {
+      const file = message.attachment;
+      const objectUrl = attachmentUrls.get(file.id);
+      if (!objectUrl) {
+        const action = file.content_type.startsWith('image/') ? 'View photo' : 'Download file';
+        return `<button type="button" class="chat-file-button" data-act="load-attachment" data-id="${file.id}" aria-label="${action}: ${attr(file.filename)}">${action}: ${esc(file.filename)}</button>`;
+      }
+      if (file.content_type.startsWith('image/')) {
+        return `<a class="chat-photo-link" href="${attr(objectUrl)}" target="_blank" rel="noopener noreferrer"><img class="chat-photo" src="${attr(objectUrl)}" alt="${attr(file.filename)}"></a><a href="${attr(objectUrl)}" download="${attr(file.filename)}">Download ${esc(file.filename)}</a>`;
+      }
+      return `<a href="${attr(objectUrl)}" download="${attr(file.filename)}">Download ${esc(file.filename)}</a>`;
+    }
+    return esc(message.text);
+  }
 
   function paint() {
     const box = $('#msgs', root);
     if (!box) return;
     box.innerHTML = msgs.length
-      ? msgs.map(m => `<div class="bub ${m.sender_id === ctx.user.id ? 'me' : ''}">${esc(m.text)}</div>`).join('')
+      ? msgs.map(m => `<div class="bub ${m.sender_id === ctx.user.id ? 'me' : ''}">${messageContent(m)}</div>`).join('')
       : threadLoading ? '<div class="meta">Loading messages\u2026</div>'
         : threadError ? `<div class="empty" role="alert">${esc(threadError)}<br><button data-act="retry-thread">Try again</button></div>`
           : '<div class="empty">No messages yet. Send a hello to get things started.</div>';
@@ -57,6 +100,7 @@ export function mount(root, ctx) {
   }
 
   function list() {
+    clearAttachmentUrls();
     open = null; msgs = [];
     root.innerHTML = `<div class="social-page">
       <header class="social-intro"><h1>Chats</h1><p>Your conversations, all in one place.</p></header>
@@ -72,14 +116,15 @@ export function mount(root, ctx) {
   }
 
   function thread(f) {
+    clearAttachmentUrls();
     open = f; msgs = []; threadError = ''; callNotice = '';
     root.innerHTML = `<div class="social-page chat-thread">
       <button class="back-link" data-act="back" aria-label="Back to chats"><span aria-hidden="true">\u2190</span> All chats</button>
       <header class="chat-header">
-        <div class="person-main">${avatar(f.user.name, 48)}<div class="grow"><h1>${esc(f.user.name)}</h1><div class="meta">@${esc(f.user.username)}${f.user.status ? ` \u00b7 ${esc(f.user.status)}` : ''}</div></div></div>
+        <div class="person-main"><div id="chat-avatar">${avatar(f.user.name, 48, f.user.avatarObjectUrl)}</div><div class="grow"><h1>${esc(f.user.name)}</h1><div class="meta">@${esc(f.user.username)}${f.user.status ? ` \u00b7 ${esc(f.user.status)}` : ''}</div></div></div>
         <div class="chat-actions" aria-label="Call actions">
-          <button data-act="call-audio" aria-label="Start voice call with ${esc(f.user.name)}"><span aria-hidden="true">\u260E</span><span>Voice</span></button>
-          <button data-act="call-video" aria-label="Start video call with ${esc(f.user.name)}"><span aria-hidden="true">\u25A3</span><span>Video</span></button>
+          <button type="button" data-act="call-audio" title="Start voice call with ${attr(f.user.name)}" aria-label="Start voice call with ${attr(f.user.name)}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.34 1.78.65 2.62a2 2 0 0 1-.45 2.11L8.04 9.73a16 16 0 0 0 6 6l1.28-1.27a2 2 0 0 1 2.11-.45c.84.31 1.72.53 2.62.65a2 2 0 0 1 1.95 2.26Z"/></svg></button>
+          <button type="button" data-act="call-video" title="Start video call with ${attr(f.user.name)}" aria-label="Start video call with ${attr(f.user.name)}"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3z"/></svg></button>
         </div>
       </header>
       <div id="call-notice" class="call-notice" role="status" aria-live="polite">${esc(callNotice)}</div>
@@ -89,9 +134,15 @@ export function mount(root, ctx) {
         <input id="ci" maxlength="1000" placeholder="Write a message\u2026" autocomplete="off">
         <button class="go" type="submit" data-act="send" aria-label="Send message">Send</button>
       </form>
+      <div class="chat-share-actions" aria-label="Share with ${attr(f.user.name)}">
+        <button type="button" data-act="choose-file" title="Share a photo or file">Photo or file</button>
+        <input id="chat-file" class="sr-only" type="file" accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain" aria-label="Choose a photo or file to share">
+        <button type="button" data-act="share-location" title="Share your current location once">Share one-time location</button>
+      </div>
     </div>`;
     paint();
     loadThread().catch(e => toast(e.message));
+    loadFriendAvatar(f);
     if (call) callPanel();
   }
 
@@ -112,7 +163,7 @@ export function mount(root, ctx) {
       ${call.mode === 'video'
         ? `<div class="call-video-stage"><video id="remote-video" autoplay playsinline aria-label="Video from ${esc(name)}"></video>
           <video id="local-video" autoplay muted playsinline aria-label="Your camera preview"></video></div>`
-        : `<div class="call-voice-stage">${avatar(name, 104)}<span>${esc(name)}</span></div>`}
+        : `<div class="call-voice-stage">${avatar(name, 104, open && open.user.avatarObjectUrl)}<span>${esc(name)}</span></div>`}
       <audio id="remote-audio" autoplay ${call.mode === 'video' ? 'muted' : ''}></audio>
     </section>`);
     const localVideo = $('#local-video', root), remoteVideo = $('#remote-video', root);
@@ -337,6 +388,25 @@ export function mount(root, ctx) {
   root.addEventListener('submit', e => {
     if (e.target.id === 'chat-compose') e.preventDefault();
   });
+  root.addEventListener('change', async e => {
+    if (e.target.id !== 'chat-file') return;
+    const file = e.target.files && e.target.files[0];
+    const friendshipId = open && open.friendship_id;
+    e.target.value = '';
+    if (!file || !friendshipId) return;
+    try {
+      const message = await api(`/chats/${friendshipId}/attachments`, {
+        method: 'POST',
+        body: file,
+        contentType: file.type,
+        headers: { 'X-File-Name': encodeURIComponent(file.name) }
+      });
+      if (!open || open.friendship_id !== friendshipId) return;
+      if (!msgs.some(x => x.id === message.id)) msgs.push(message);
+      paint();
+      toast('File shared with this conversation.');
+    } catch (error) { toast(error.message); }
+  });
   root.addEventListener('click', e => {
     const card = e.target.closest('.chat-friend-card[data-chat-id]');
     if (!card || !root.contains(card) || e.target.closest('button, a, input, select, textarea, [contenteditable="true"]')) return;
@@ -389,6 +459,37 @@ export function mount(root, ctx) {
     }
     if (act === 'hangup') return endCall();
     if (act === 'retry-thread') return loadThread();
+    if (act === 'choose-file') { $('#chat-file', root)?.click(); return; }
+    if (act === 'load-attachment') {
+      if (!open) return;
+      const message = msgs.find(m => m.attachment && m.attachment.id === Number(b.dataset.id));
+      if (!message) return;
+      const friendshipId = open.friendship_id;
+      const url = `/chats/${friendshipId}/attachments/${message.attachment.id}`;
+      const blob = await apiBlob(url);
+      if (!open || open.friendship_id !== friendshipId || !msgs.some(m => m.id === message.id)) return;
+      attachmentUrls.set(message.attachment.id, URL.createObjectURL(blob));
+      return paint();
+    }
+    if (act === 'share-location') {
+      if (!open) return;
+      if (!navigator.geolocation) return toast('Location sharing is not available in this browser.');
+      const friendshipId = open.friendship_id;
+      const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+        resolve,
+        error => reject(new Error(error.code === 1 ? 'Allow location access to share your location once.' : 'Could not get your location. Try again.')),
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      ));
+      if (!open || open.friendship_id !== friendshipId) return;
+      const message = await api(`/chats/${friendshipId}/location`, {
+        method: 'POST',
+        body: { latitude: position.coords.latitude, longitude: position.coords.longitude }
+      });
+      if (!msgs.some(x => x.id === message.id)) msgs.push(message);
+      paint();
+      toast('One-time location shared with this conversation.');
+      return;
+    }
     if (act === 'send') {
       const input = $('#ci', root), text = input.value.trim();
       if (!text || !open) return;
@@ -417,5 +518,11 @@ export function mount(root, ctx) {
     root.innerHTML = `<div class="social-page"><div class="empty" role="alert">Couldn\u2019t load your chats. ${esc(e.message)}</div></div>`;
   });
   list();
-  return () => { disposed = true; endCall(); offs.forEach(off => off()); };
+  return () => {
+    disposed = true;
+    clearAttachmentUrls();
+    friendAvatarUrls.forEach(url => URL.revokeObjectURL(url));
+    endCall();
+    offs.forEach(off => off());
+  };
 }

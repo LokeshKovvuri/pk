@@ -1,12 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import blocked_between, current_user, friendship_between, membership, pair_ids
-from ..models import (AccountabilityGroup, Block, Friendship, FriendRequest, GroupMembership,
-                      Message, Post, Report, SharedPromise, User)
-from ..schemas import BlockIn, FriendOut, ReportIn, RequestOut, RequestsOut, UserOut, UsernameIn
+from ..models import (AccountabilityGroup, Block, ChatAttachment, Follow, Friendship, FriendRequest,
+                      GroupMembership, Message, Post, Report, SharedPromise, User)
+from ..schemas import BlockIn, FriendOut, ReportIn, RequestOut, RequestsOut, UserOut, UserProfileOut, UsernameIn
 
 router = APIRouter(tags=["friends"])
 
@@ -16,6 +16,7 @@ def _users(db: Session, ids: set[int]) -> dict[int, User]:
 
 
 def _drop_friendship(db: Session, f: Friendship) -> None:
+    db.execute(delete(ChatAttachment).where(ChatAttachment.friendship_id == f.id))
     db.execute(delete(Message).where(Message.friendship_id == f.id))
     db.execute(delete(SharedPromise).where(SharedPromise.friendship_id == f.id))
     pair = {f.user_a_id, f.user_b_id}
@@ -36,12 +37,83 @@ def _drop_friendship(db: Session, f: Friendship) -> None:
     db.delete(f)
 
 
-@router.get("/users/search", response_model=UserOut)
+def _profile_out(db: Session, viewer: User, target: User) -> UserProfileOut:
+    follower_count = db.scalar(select(func.count()).select_from(Follow).where(Follow.followed_id == target.id)) or 0
+    following_count = db.scalar(select(func.count()).select_from(Follow).where(Follow.follower_id == target.id)) or 0
+    is_following = db.scalar(select(Follow.id).where(
+        Follow.follower_id == viewer.id, Follow.followed_id == target.id
+    )) is not None
+    return UserProfileOut(
+        id=target.id,
+        username=target.username,
+        name=target.name,
+        status=target.status,
+        bio=target.bio,
+        avatar_content_type=target.avatar_content_type,
+        follower_count=follower_count,
+        following_count=following_count,
+        is_following=is_following,
+    )
+
+
+@router.get("/users/search", response_model=UserProfileOut)
 def search(username: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     found = db.scalar(select(User).where(User.username == username.strip().lower()))
     if not found or found.id == user.id or blocked_between(db, user.id, found.id):
         raise HTTPException(404, "No one has that username.")
-    return found
+    return _profile_out(db, user, found)
+
+
+@router.get("/users/{uid}/avatar")
+def get_avatar(uid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    target = db.get(User, uid)
+    if not target or blocked_between(db, user.id, uid) or not target.avatar_data or not target.avatar_content_type:
+        raise HTTPException(404, "Profile picture not found.")
+    return Response(
+        content=target.avatar_data,
+        media_type=target.avatar_content_type,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+def _visible_follow_list(db: Session, viewer: User, target_id: int, follower_list: bool) -> list[UserOut]:
+    target = db.get(User, target_id)
+    if not target or blocked_between(db, viewer.id, target_id):
+        raise HTTPException(404, "Profile not found.")
+    field = Follow.followed_id if follower_list else Follow.follower_id
+    other_field = Follow.follower_id if follower_list else Follow.followed_id
+    ids = db.scalars(select(other_field).where(field == target_id).order_by(Follow.created_at)).all()
+    users = _users(db, set(ids))
+    return [UserOut.model_validate(users[uid]) for uid in ids if uid in users and not blocked_between(db, viewer.id, uid)]
+
+
+@router.get("/users/{uid}/followers", response_model=list[UserOut])
+def followers(uid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _visible_follow_list(db, user, uid, True)
+
+
+@router.get("/users/{uid}/following", response_model=list[UserOut])
+def following(uid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _visible_follow_list(db, user, uid, False)
+
+
+@router.post("/users/{uid}/follow", status_code=201)
+def follow(uid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    target = db.get(User, uid)
+    if not target or uid == user.id or blocked_between(db, user.id, uid):
+        raise HTTPException(404, "Profile not found.")
+    if not db.scalar(select(Follow.id).where(Follow.follower_id == user.id, Follow.followed_id == uid)):
+        db.add(Follow(follower_id=user.id, followed_id=uid))
+        db.commit()
+    return {"following": True}
+
+
+@router.delete("/users/{uid}/follow", status_code=204)
+def unfollow(uid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not db.get(User, uid) or blocked_between(db, user.id, uid):
+        raise HTTPException(404, "Profile not found.")
+    db.execute(delete(Follow).where(Follow.follower_id == user.id, Follow.followed_id == uid))
+    db.commit()
 
 
 @router.get("/friends", response_model=list[FriendOut])
@@ -118,6 +190,9 @@ def block(data: BlockIn, user: User = Depends(current_user), db: Session = Depen
     db.execute(delete(FriendRequest).where(or_(
         (FriendRequest.from_id == user.id) & (FriendRequest.to_id == data.user_id),
         (FriendRequest.from_id == data.user_id) & (FriendRequest.to_id == user.id))))
+    db.execute(delete(Follow).where(or_(
+        (Follow.follower_id == user.id) & (Follow.followed_id == data.user_id),
+        (Follow.follower_id == data.user_id) & (Follow.followed_id == user.id))))
     db.commit()
     return {"ok": True}
 

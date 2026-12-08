@@ -1,4 +1,8 @@
+import logging
+
 from fastapi import WebSocket
+
+log = logging.getLogger(__name__)
 
 
 class Manager:
@@ -13,6 +17,15 @@ class Manager:
 
     def disconnect(self, uid: int, ws: WebSocket) -> None:
         self.conns.get(uid, set()).discard(ws)
+
+    async def revoke(self, uid: int) -> None:
+        for ws in list(self.conns.get(uid, ())):
+            try:
+                await ws.close(code=4401)
+            except Exception as exc:
+                log.warning("Failed to close revoked WebSocket for user %s: %s", uid, exc)
+            finally:
+                self.disconnect(uid, ws)
 
     async def send(self, uids, payload: dict) -> None:
         for uid in set(uids):

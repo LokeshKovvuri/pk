@@ -141,7 +141,8 @@ main:has(.social-page){max-width:880px}
 .chat-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:20px 20px 0 0}
 .chat-header h1{font-size:20px;margin:0}
 .chat-actions{display:flex;gap:8px}
-.chat-actions button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:13px;background:var(--tg-bg);color:var(--ink);font:inherit;font-weight:700;cursor:pointer}
+.chat-actions button{display:inline-flex;align-items:center;justify-content:center;min-width:48px;min-height:48px;padding:10px;border:1px solid var(--line);border-radius:13px;background:var(--tg-bg);color:var(--ink);font:inherit;font-weight:700;cursor:pointer}
+.chat-actions button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .chat-actions button:first-child{color:var(--tt-fg)}
 .chat-actions button:last-child{background:var(--brand);border-color:var(--brand);color:var(--onbrand)}
 .call-notice{min-height:0;padding:0 14px;background:var(--card);color:var(--mute);font-size:13px}
@@ -150,9 +151,19 @@ main:has(.social-page){max-width:880px}
 .chat-log .bub{max-width:min(82%,620px);margin:0}
 .chat-log .bub.me{align-self:flex-end}
 .chat-log .empty{width:100%;margin:auto}
-.chat-compose{position:sticky;bottom:calc(82px + env(safe-area-inset-bottom,0px));z-index:5;display:flex;gap:8px;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:0 0 20px 20px;box-shadow:0 8px 20px var(--sh)}
+.chat-compose{position:sticky;bottom:calc(82px + env(safe-area-inset-bottom,0px));z-index:5;display:flex;gap:8px;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:0;box-shadow:0 8px 20px var(--sh)}
 .chat-compose input{min-width:0}
 .chat-compose button{flex:none;min-width:76px;border:0;border-radius:12px;background:var(--brand);color:var(--onbrand);font:inherit;font-weight:700;cursor:pointer}
+.chat-share-actions{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-top:0;border-radius:0 0 20px 20px}
+.chat-share-actions button,.chat-file-button{min-height:44px;padding:9px 13px;border:1px solid var(--line);border-radius:12px;background:var(--tg-bg);color:var(--ink);font:inherit;font-weight:650;cursor:pointer}
+.chat-file-button{min-height:36px;padding:6px 10px}
+.chat-photo-link{display:block}.chat-photo{display:block;max-width:min(100%,360px);max-height:320px;object-fit:contain;border-radius:10px}
+.chat-log .location-share{display:block}
+.chat-log .location-share a{display:inline-block;margin-top:4px;color:inherit;text-decoration:underline;text-underline-offset:2px}
+.profile-photo,.av-photo{flex:none;object-fit:cover;border-radius:50%;border:2px solid var(--line)}
+.profile-photo{width:56px;height:56px}
+.profile-follow-list{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:8px}
+.profile-follow-list li{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
 .call-invite{margin:0 0 12px;padding:16px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:18px;box-shadow:0 6px 20px var(--sh)}
 .call-panel{position:fixed;inset:14px;z-index:40;display:flex;flex-direction:column;gap:14px;width:min(900px,calc(100% - 28px));height:min(820px,calc(100% - 28px));margin:auto;padding:18px;background:var(--card);border:1px solid var(--line);border-radius:26px;box-shadow:0 20px 70px rgba(0,0,0,.4)}
 .call-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px}

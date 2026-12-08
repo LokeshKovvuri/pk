@@ -1,10 +1,34 @@
-import { api } from '../api.js';
+import { api, apiBlob } from '../api.js';
 import { $, actions, attr, avatar, confirmTap, esc, toast } from '../ui.js';
 import { filterAndSortPeople, friendCardMarkup } from '../social.js';
 
 export function mount(root, ctx) {
   let friends = [], reqs = { incoming: [], outgoing: [] };
   let searchResult = '', loading = true, loadError = '';
+  let searchFollowListHtml = '', searchUserId = null;
+  let profileAvatarUrl = null, disposed = false;
+
+  function foundUserMarkup(u) {
+    if (searchUserId === u.id && profileAvatarUrl) u.avatarObjectUrl = profileAvatarUrl;
+    searchUserId = u.id;
+    return `<article class="p search-result"><div class="person-main">${avatar(u.name, 40, u.avatarObjectUrl)}<div class="grow"><div class="t">${esc(u.name)}</div><div class="meta">@${esc(u.username)}</div>${u.bio ? `<div class="meta">${esc(u.bio)}</div>` : ''}<div class="meta">${u.follower_count} followers \u00b7 following ${u.following_count}</div></div></div>
+      <div class="act"><button class="keep" data-act="follow" data-id="${u.id}" data-following="${u.is_following}">${u.is_following ? 'Unfollow' : 'Follow'}</button><button type="button" data-act="show-user-follow-list" data-id="${u.id}" data-kind="followers">View followers</button><button type="button" data-act="show-user-follow-list" data-id="${u.id}" data-kind="following">View following</button><button class="keep" data-act="add" data-name="${attr(u.username)}">Send friend request</button></div>
+      ${searchFollowListHtml && searchUserId === u.id ? `<div class="profile-follow-list" role="status">${searchFollowListHtml}</div>` : ''}</article>`;
+  }
+
+  async function loadProfileAvatar(u) {
+    if (!u.avatar_url) return;
+    try {
+      const blob = await apiBlob(`/users/${u.id}/avatar`);
+      if (disposed || searchUserId !== u.id) return;
+      if (profileAvatarUrl) URL.revokeObjectURL(profileAvatarUrl);
+      profileAvatarUrl = URL.createObjectURL(blob);
+      u.avatarObjectUrl = profileAvatarUrl;
+      searchResult = foundUserMarkup(u);
+      const out = $('#fres', root);
+      if (out) out.innerHTML = searchResult;
+    } catch (error) { toast(error.message); }
+  }
 
   function draw() {
     const keep = $('#friend-search', root) ? $('#friend-search', root).value : '';
@@ -61,12 +85,39 @@ export function mount(root, ctx) {
     if (act === 'find') {
       const name = $('#fq', root).value.trim().toLowerCase(), out = $('#fres', root);
       if (!name) { searchResult = '<p class="note">Enter a username to search.</p>'; out.innerHTML = searchResult; return; }
+      if (profileAvatarUrl) URL.revokeObjectURL(profileAvatarUrl);
+      profileAvatarUrl = null;
+      searchUserId = null;
+      searchFollowListHtml = '';
       out.innerHTML = '<p class="note" role="status">Searching\u2026</p>';
       try {
         const u = await api(`/users/search?username=${encodeURIComponent(name)}`);
-        searchResult = `<article class="p search-result"><div class="person-main">${avatar(u.name)}<div class="grow"><div class="t">${esc(u.name)}</div><div class="meta">@${esc(u.username)}</div></div></div><div class="act"><button class="keep" data-act="add" data-name="${attr(u.username)}">Send friend request</button></div></article>`;
+        searchResult = foundUserMarkup(u);
+        loadProfileAvatar(u);
       } catch (e) { searchResult = `<p class="note" role="status">${esc(e.message)}</p>`; }
       out.innerHTML = searchResult;
+      return;
+    }
+    if (act === 'follow') {
+      if (b.dataset.following === 'true') await api(`/users/${id}/follow`, { method: 'DELETE' });
+      else await api(`/users/${id}/follow`, { method: 'POST' });
+      const username = $('#fq', root).value.trim().toLowerCase();
+      const profile = await api(`/users/search?username=${encodeURIComponent(username)}`);
+      searchResult = foundUserMarkup(profile);
+      $('#fres', root).innerHTML = searchResult;
+      return;
+    }
+    if (act === 'show-user-follow-list') {
+      const kind = b.dataset.kind;
+      const users = await api(`/users/${id}/${kind}`);
+      searchUserId = Number(id);
+      searchFollowListHtml = users.length
+        ? `<ul>${users.map(person => `<li>${avatar(person.name, 28)}<span>${esc(person.name)} <span class="meta">@${esc(person.username)}</span></span></li>`).join('')}</ul>`
+        : '<p class="meta">No people to show yet.</p>';
+      const username = $('#fq', root).value.trim().toLowerCase();
+      const profile = await api(`/users/search?username=${encodeURIComponent(username)}`);
+      searchResult = foundUserMarkup(profile);
+      $('#fres', root).innerHTML = searchResult;
       return;
     }
     if (act === 'add') { await api('/friends/requests', { method: 'POST', body: { username: b.dataset.name } }); searchResult = '<p class="note" role="status">Friend request sent.</p>'; $('#fres', root).innerHTML = searchResult; return; }
@@ -91,4 +142,8 @@ export function mount(root, ctx) {
   });
   draw();
   load().catch(e => { toast(e.message); });
+  return () => {
+    disposed = true;
+    if (profileAvatarUrl) URL.revokeObjectURL(profileAvatarUrl);
+  };
 }
