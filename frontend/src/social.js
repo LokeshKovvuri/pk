@@ -28,9 +28,9 @@ export function friendCardMarkup(friend) {
   </article>`;
 }
 
-export function chatFriendCardMarkup(friend) {
+export function chatFriendCardMarkup(friend, selected = false) {
   const { friendship_id: id, user } = friend;
-  return `<article class="p friend-card chat-friend-card" data-chat-id="${id}" role="button" tabindex="0" aria-label="Open chat with ${attr(user.name)}">
+  return `<article class="p friend-card chat-friend-card" data-chat-id="${id}" role="button" tabindex="0" aria-label="Open chat with ${attr(user.name)}" aria-current="${selected ? 'true' : 'false'}">
     <div class="person-main">${avatar(user.name, 48, user.avatarObjectUrl)}<div class="grow"><div class="t">${esc(user.name)}</div><div class="meta">@${esc(user.username)}</div>${statusMarkup(user.status)}</div></div>
   </article>`;
 }

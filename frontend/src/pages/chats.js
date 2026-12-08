@@ -95,35 +95,75 @@ export function mount(root, ctx) {
       : friendsError
         ? `<div class="empty" role="alert">${esc(friendsError)}<br><button type="button" data-act="retry-friends">Try again</button></div>`
       : matches.length
-      ? matches.map(chatFriendCardMarkup).join('')
+      ? matches.map(friend => chatFriendCardMarkup(friend, open && open.friendship_id === friend.friendship_id)).join('')
       : friends.length
         ? '<div class="empty">No conversations match that search.</div>'
         : '<div class="empty"><b>No chats yet</b><br>Add a friend to start a private conversation.</div>';
   }
 
-  function list() {
-    clearAttachmentUrls();
-    open = null; msgs = [];
-    root.innerHTML = `<div class="social-page">
-      <header class="social-intro"><h1>Chats</h1><p>Your conversations, all in one place.</p></header>
-      <section class="social-section" aria-labelledby="chats-title">
-        <div class="social-section-head"><div><h2 id="chats-title">Your people</h2><p class="sub">Choose a friend to message or call.</p></div><div class="chat-list-actions"><span id="chat-count" class="social-count"></span><button type="button" class="find-friends-link" data-act="find-friends">Find friends</button></div></div>
-        <label class="sr-only" for="chat-search">Search friends to chat with</label>
-        <input id="chat-search" type="search" placeholder="Search by name, username, or status" autocomplete="off" aria-controls="chat-list">
-        <div id="chat-list" class="social-grid" aria-live="polite"></div>
-      </section>
+  function markSelectedFriend() {
+    const selectedId = open && open.friendship_id;
+    root.querySelectorAll('.chat-friend-card[data-chat-id]').forEach(card => {
+      card.setAttribute('aria-current', String(Number(card.dataset.chatId) === selectedId));
+    });
+  }
+
+  function renderWorkspace() {
+    root.innerHTML = `<div class="social-page chat-workspace">
+      <aside class="chat-sidebar" aria-label="People and conversations">
+        <header class="chat-sidebar-head">
+          <div class="chat-brandmark" aria-hidden="true">p</div>
+          <div class="grow"><p class="chat-eyebrow">Promise Keeper</p><h1>Conversations</h1></div>
+          <span class="chat-private-label"><span aria-hidden="true"></span>Private</span>
+        </header>
+        <div class="chat-search-wrap">
+          <label class="sr-only" for="chat-search">Search friends to chat with</label>
+          <input id="chat-search" type="search" placeholder="Search people" autocomplete="off" aria-controls="chat-list">
+        </div>
+        <div class="chat-list-heading">
+          <div><h2>Your people</h2><p>Private conversations with friends</p></div>
+          <span id="chat-count" class="social-count" aria-label="Matching friends">0</span>
+        </div>
+        <div id="chat-list" class="chat-people-list" aria-live="polite"></div>
+        <footer class="chat-sidebar-footer">
+          <button type="button" class="find-friends-link" data-act="find-friends"><span aria-hidden="true">＋</span> Find friends</button>
+        </footer>
+      </aside>
+      <section id="chat-detail" class="chat-detail" aria-label="Selected conversation"></section>
     </div>`;
     renderFriendList();
+    renderConversation();
     if (call) callPanel();
   }
 
-  function thread(f) {
+  function list() {
     clearAttachmentUrls();
-    open = f; msgs = []; threadError = ''; callNotice = '';
-    root.innerHTML = `<div class="social-page chat-thread">
-      <button class="back-link" data-act="back" aria-label="Back to chats"><span aria-hidden="true">\u2190</span> All chats</button>
+    open = null; msgs = [];
+    markSelectedFriend();
+    renderConversation();
+  }
+
+  function renderConversation() {
+    const detail = $('#chat-detail', root);
+    if (!detail) return;
+    if (!open) {
+      detail.innerHTML = `<div class="chat-welcome">
+        <div class="chat-welcome-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <p class="chat-eyebrow">A little more present, together</p>
+        <h2>Make room for a good conversation.</h2>
+        <p>Choose someone from your people to send a message, share a photo, or start a one-to-one call.</p>
+        <div class="chat-welcome-note"><span aria-hidden="true">⌁</span><span>Private conversations are only shared between you and your friend.</span></div>
+      </div>`;
+      return;
+    }
+    const f = open;
+    detail.innerHTML = `<section class="chat-thread">
       <header class="chat-header">
-        <div class="person-main"><div id="chat-avatar">${avatar(f.user.name, 48, f.user.avatarObjectUrl)}</div><div class="grow"><h1>${esc(f.user.name)}</h1><div class="meta">@${esc(f.user.username)}${f.user.status ? ` \u00b7 ${esc(f.user.status)}` : ''}</div></div></div>
+        <button class="back-link" data-act="back" aria-label="Back to all chats"><span aria-hidden="true">←</span><span>Chats</span></button>
+        <div class="chat-contact">
+          <div id="chat-avatar">${avatar(f.user.name, 48, f.user.avatarObjectUrl)}</div>
+          <div class="grow"><h1>${esc(f.user.name)}</h1><div class="meta">@${esc(f.user.username)}${f.user.status ? ` · ${esc(f.user.status)}` : ''}</div></div>
+        </div>
         <div class="chat-actions" aria-label="Call actions">
           <button type="button" data-act="call-audio" title="Start voice call with ${attr(f.user.name)}" aria-label="Start voice call with ${attr(f.user.name)}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.34 1.78.65 2.62a2 2 0 0 1-.45 2.11L8.04 9.73a16 16 0 0 0 6 6l1.28-1.27a2 2 0 0 1 2.11-.45c.84.31 1.72.53 2.62.65a2 2 0 0 1 1.95 2.26Z"/></svg></button>
           <button type="button" data-act="call-video" title="Start video call with ${attr(f.user.name)}" aria-label="Start video call with ${attr(f.user.name)}"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3z"/></svg></button>
@@ -133,16 +173,23 @@ export function mount(root, ctx) {
       <div id="msgs" class="chat-log" role="log" aria-label="Conversation with ${esc(f.user.name)}" aria-live="polite" aria-relevant="additions text"></div>
       <form class="chat-compose" id="chat-compose" aria-label="Send a message">
         <label class="sr-only" for="ci">Message ${esc(f.user.name)}</label>
-        <input id="ci" maxlength="1000" placeholder="Write a message\u2026" autocomplete="off">
-        <button class="go" type="submit" data-act="send" aria-label="Send message">Send</button>
+        <input id="ci" maxlength="1000" placeholder="Write a message…" autocomplete="off">
+        <button class="go" type="submit" data-act="send" aria-label="Send message"><span>Send</span><span aria-hidden="true">↗</span></button>
       </form>
       <div class="chat-share-actions" aria-label="Share with ${attr(f.user.name)}">
-        <button type="button" data-act="choose-file" title="Share a photo or file">Photo or file</button>
+        <button type="button" data-act="choose-file" title="Share a photo or file"><span aria-hidden="true">＋</span> Photo or file</button>
         <input id="chat-file" class="sr-only" type="file" accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain" aria-label="Choose a photo or file to share">
-        <button type="button" data-act="share-location" title="Share your current location once">Share one-time location</button>
+        <button type="button" data-act="share-location" title="Share your current location once"><span aria-hidden="true">⌖</span> Share one-time location</button>
       </div>
-    </div>`;
+    </section>`;
     paint();
+  }
+
+  function thread(f) {
+    clearAttachmentUrls();
+    open = f; msgs = []; threadError = ''; callNotice = '';
+    markSelectedFriend();
+    renderConversation();
     loadThread().catch(e => toast(e.message));
     loadFriendAvatar(f);
     if (call) callPanel();
@@ -155,9 +202,10 @@ export function mount(root, ctx) {
     try {
       friends = await api('/friends');
       friendsLoaded = true;
+      renderFriendList();
       const initial = friends.find(friend => friend.friendship_id === ctx.friendshipId);
       if (initial) thread(initial);
-      else list();
+      else { renderFriendList(); renderConversation(); }
       const invite = queuedInvite || ctx.incomingCallInvite;
       queuedInvite = null;
       if (invite) showIncoming(invite);
@@ -167,6 +215,7 @@ export function mount(root, ctx) {
       const invite = queuedInvite || ctx.incomingCallInvite;
       queuedInvite = null;
       if (invite) ctx.sendSocket({ type: 'call_decline', friendship_id: invite.friendship_id, mode: invite.mode });
+      renderFriendList();
       list();
     }
   }
@@ -528,8 +577,8 @@ export function mount(root, ctx) {
     }
   });
 
+  renderWorkspace();
   loadFriends();
-  list();
   return () => {
     disposed = true;
     clearAttachmentUrls();
