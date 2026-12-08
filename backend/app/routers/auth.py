@@ -5,7 +5,7 @@ import time
 from email.message import EmailMessage
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -14,10 +14,12 @@ from ..deps import current_user
 from datetime import timedelta
 
 from ..config import get_settings
-from ..models import Block, PasswordReset, User, utcnow
-from ..schemas import (AuthOut, LoginIn, MeOut, MeUpdate, PasswordResetConfirmIn,
-                       PasswordResetRequestIn, RegisterIn, ResetIn, UserOut)
+from ..models import Block, Follow, PasswordReset, User, utcnow
+from ..schemas import (AuthOut, ChangePasswordIn, LoginIn, MeOut, MeUpdate, PasswordResetConfirmIn,
+                       PasswordResetRequestIn, RecoveryKeyRotateIn, RegisterIn, ResetIn, UserOut)
 from ..security import hash_secret, make_token, new_recovery_key, normalize_recovery_key, verify_secret
+from ..uploads import MAX_AVATAR_BYTES, read_bounded_upload, validated_content_type
+from ..ws import manager
 
 router = APIRouter(tags=["auth"])
 _fails: dict[str, list[float]] = {}
@@ -60,11 +62,11 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
         raise HTTPException(401, "Wrong email or password.")
     if user.is_suspended:
         raise HTTPException(403, "This account is suspended.")
-    return AuthOut(token=make_token(user.id), user=UserOut.model_validate(user))
+    return AuthOut(token=make_token(user.id, user.token_version), user=UserOut.model_validate(user))
 
 
 @router.post("/auth/reset", response_model=AuthOut)
-def reset(data: ResetIn, db: Session = Depends(get_db)):
+async def reset(data: ResetIn, db: Session = Depends(get_db)):
     email = data.email.strip().lower()
     _throttle(email)
     user = db.scalar(select(User).where(User.email == email))
@@ -74,8 +76,10 @@ def reset(data: ResetIn, db: Session = Depends(get_db)):
     key = new_recovery_key()  # rotate so a used key cannot be replayed
     user.password_hash = hash_secret(data.new_password)
     user.recovery_hash = hash_secret(normalize_recovery_key(key))
+    user.token_version += 1
     db.commit()
-    return AuthOut(token=make_token(user.id), user=UserOut.model_validate(user), recovery_key=key)
+    await manager.revoke(user.id)
+    return AuthOut(token=make_token(user.id, user.token_version), user=UserOut.model_validate(user), recovery_key=key)
 
 
 @router.post("/auth/password-reset/request", status_code=202)
@@ -115,7 +119,7 @@ def request_password_reset(data: PasswordResetRequestIn, db: Session = Depends(g
 
 
 @router.post("/auth/password-reset/confirm", status_code=204)
-def confirm_password_reset(data: PasswordResetConfirmIn, db: Session = Depends(get_db)):
+async def confirm_password_reset(data: PasswordResetConfirmIn, db: Session = Depends(get_db)):
     digest = hashlib.sha256(data.token.encode()).hexdigest()
     reset_row = db.scalar(select(PasswordReset).where(PasswordReset.token_hash == digest))
     now = utcnow()
@@ -125,16 +129,22 @@ def confirm_password_reset(data: PasswordResetConfirmIn, db: Session = Depends(g
     if not user:
         raise HTTPException(400, "Reset link is invalid or expired.")
     user.password_hash = hash_secret(data.new_password)
+    user.token_version += 1
     reset_row.used_at = now
     db.query(PasswordReset).filter(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None)).update(
         {PasswordReset.used_at: now}, synchronize_session=False
     )
     db.commit()
+    await manager.revoke(user.id)
 
 def _me(db: Session, user: User) -> MeOut:
     n = db.scalar(select(func.count()).select_from(Block).where(Block.blocker_id == user.id)) or 0
-    return MeOut(id=user.id, username=user.username, name=user.name, status=user.status, email=user.email,
+    follower_count = db.scalar(select(func.count()).select_from(Follow).where(Follow.followed_id == user.id)) or 0
+    following_count = db.scalar(select(func.count()).select_from(Follow).where(Follow.follower_id == user.id)) or 0
+    return MeOut(id=user.id, username=user.username, name=user.name, status=user.status, bio=user.bio,
+                 avatar_content_type=user.avatar_content_type, email=user.email,
                  blocked_count=n, status_until=user.status_until, streak_goal=user.streak_goal,
+                 follower_count=follower_count, following_count=following_count,
                  is_admin=user.email.lower() in get_settings().admin_emails)
 
 
@@ -151,7 +161,61 @@ def update_me(data: MeUpdate, user: User = Depends(current_user), db: Session = 
         user.status = data.status.strip()
         hours = data.status_hours or 0
         user.status_until = utcnow() + timedelta(hours=hours) if (user.status and hours) else None
+    if data.bio is not None:
+        user.bio = data.bio.strip()
     if data.streak_goal is not None:
         user.streak_goal = data.streak_goal
     db.commit()
     return _me(db, user)
+
+
+@router.put("/me/avatar", response_model=MeOut)
+async def upload_avatar(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    data = await read_bounded_upload(request, MAX_AVATAR_BYTES)
+    content_type = validated_content_type(data, request.headers.get("content-type", ""))
+    if not content_type.startswith("image/"):
+        raise HTTPException(415, "Profile pictures must be JPEG, PNG, GIF, or WebP images.")
+    user.avatar_data = data
+    user.avatar_content_type = content_type
+    db.commit()
+    return _me(db, user)
+
+
+@router.delete("/me/avatar", status_code=204)
+def delete_avatar(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    user.avatar_data = None
+    user.avatar_content_type = None
+    db.commit()
+
+
+@router.post("/auth/password/change", response_model=AuthOut)
+async def change_password(data: ChangePasswordIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    throttle_key = f"password-change:{user.id}"
+    _throttle(throttle_key)
+    if not verify_secret(data.current_password, user.password_hash):
+        _fail(throttle_key)
+        raise HTTPException(400, "Current password is incorrect.")
+    if verify_secret(data.new_password, user.password_hash):
+        raise HTTPException(400, "Choose a new password different from your current one.")
+    _fails.pop(throttle_key, None)
+    user.password_hash = hash_secret(data.new_password)
+    user.token_version += 1
+    db.commit()
+    await manager.revoke(user.id)
+    return AuthOut(token=make_token(user.id, user.token_version), user=UserOut.model_validate(user))
+
+
+@router.post("/auth/recovery-key/rotate", response_model=AuthOut)
+async def rotate_recovery_key(data: RecoveryKeyRotateIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    throttle_key = f"recovery-key-rotate:{user.id}"
+    _throttle(throttle_key)
+    if not verify_secret(data.current_password, user.password_hash):
+        _fail(throttle_key)
+        raise HTTPException(400, "Current password is incorrect.")
+    _fails.pop(throttle_key, None)
+    key = new_recovery_key()
+    user.recovery_hash = hash_secret(normalize_recovery_key(key))
+    user.token_version += 1
+    db.commit()
+    await manager.revoke(user.id)
+    return AuthOut(token=make_token(user.id, user.token_version), user=UserOut.model_validate(user), recovery_key=key)

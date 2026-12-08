@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, reconstructor
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -19,9 +19,13 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(100), default="")
+    bio: Mapped[str] = mapped_column(String(280), default="", server_default="")
+    avatar_content_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     status_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # when the status clears itself
     password_hash: Mapped[str] = mapped_column(String(300))
     recovery_hash: Mapped[str] = mapped_column(String(300))
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     is_suspended: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     streak_goal: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -83,12 +87,35 @@ class Block(Base):
     blocked_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
 
 
+class Follow(Base):
+    __tablename__ = "follows"
+    __table_args__ = (UniqueConstraint("follower_id", "followed_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    follower_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    followed_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Message(Base):
     __tablename__ = "messages"
     id: Mapped[int] = mapped_column(primary_key=True)
     friendship_id: Mapped[int] = mapped_column(ForeignKey("friendships.id"), index=True)
     sender_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     text: Mapped[str] = mapped_column(String(1000))
+    kind: Mapped[str] = mapped_column(String(12), default="text", server_default="text")
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ChatAttachment(Base):
+    __tablename__ = "chat_attachments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    friendship_id: Mapped[int] = mapped_column(ForeignKey("friendships.id"), index=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), unique=True, index=True)
+    filename: Mapped[str] = mapped_column(String(180))
+    content_type: Mapped[str] = mapped_column(String(40))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

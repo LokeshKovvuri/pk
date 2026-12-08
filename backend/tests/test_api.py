@@ -375,3 +375,176 @@ def test_call_config_always_allows_stun_only_calls(client, monkeypatch):
         {"urls": "stun:stun.l.google.com:19302"},
         {"urls": ["turn:relay.example.test:3478"], "username": "user", "credential": "secret"},
     ]
+
+
+def test_follows_are_independent_and_blocked_users_cannot_follow_or_view(client):
+    follower_headers, _ = register(client, "follower")
+    followed_headers, _ = register(client, "followed")
+    follower_id = client.get("/api/me", headers=follower_headers).json()["id"]
+    followed_id = client.get("/api/me", headers=followed_headers).json()["id"]
+    friendship_id = _befriend(client, follower_headers, followed_headers, "followed")
+
+    followed = client.post(f"/api/users/{followed_id}/follow", headers=follower_headers)
+    assert followed.status_code == 201 and followed.json() == {"following": True}
+    profile = client.get("/api/users/search", headers=follower_headers, params={"username": "followed"}).json()
+    assert profile["is_following"] is True and profile["follower_count"] == 1
+    assert client.get(f"/api/users/{followed_id}/followers", headers=follower_headers).json()[0]["id"] == follower_id
+    assert client.get("/api/friends", headers=follower_headers).json()[0]["friendship_id"] == friendship_id
+
+    assert client.delete(f"/api/friends/{friendship_id}", headers=follower_headers).status_code == 204
+    assert client.get("/api/users/search", headers=follower_headers, params={"username": "followed"}).json()["is_following"]
+
+    assert client.post("/api/blocks", headers=follower_headers, json={"user_id": followed_id}).status_code == 201
+    assert client.get(f"/api/users/{followed_id}/followers", headers=follower_headers).status_code == 404
+    assert client.post(f"/api/users/{followed_id}/follow", headers=follower_headers).status_code == 404
+    assert client.get("/api/users/search", headers=followed_headers, params={"username": "follower"}).status_code == 404
+    assert client.get(f"/api/users/{followed_id}/followers").status_code == 401
+
+
+def test_chat_attachments_and_one_time_locations_are_private_and_limited(client):
+    alice_headers, _ = register(client, "chatmediaalice")
+    bob_headers, _ = register(client, "chatmediabob")
+    outsider_headers, _ = register(client, "chatmediaoutsider")
+    friendship_id = _befriend(client, alice_headers, bob_headers, "chatmediabob")
+    photo = b"\xff\xd8\xff" + b"photo"
+
+    uploaded = client.post(
+        f"/api/chats/{friendship_id}/attachments",
+        headers={**alice_headers, "Content-Type": "image/jpeg", "X-File-Name": "holiday.jpg"},
+        content=photo,
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    attachment_message = uploaded.json()
+    assert attachment_message["kind"] == "attachment"
+    assert attachment_message["attachment"]["filename"] == "holiday.jpg"
+
+    downloaded = client.get(
+        f"/api/chats/{friendship_id}/attachments/{attachment_message['attachment']['id']}",
+        headers=bob_headers,
+    )
+    assert downloaded.status_code == 200 and downloaded.content == photo
+    assert downloaded.headers["cache-control"] == "private, no-store"
+    assert client.get(
+        f"/api/chats/{friendship_id}/attachments/{attachment_message['attachment']['id']}",
+        headers=outsider_headers,
+    ).status_code == 404
+    assert client.post(
+        f"/api/chats/{friendship_id}/attachments",
+        headers={**alice_headers, "Content-Type": "image/png"},
+        content=photo,
+    ).status_code == 415
+    assert client.post(
+        f"/api/chats/{friendship_id}/attachments",
+        headers={**alice_headers, "Content-Type": "image/jpeg"},
+        content=b"x" * (10 * 1024 * 1024 + 1),
+    ).status_code == 413
+
+    shared = client.post(
+        f"/api/chats/{friendship_id}/location",
+        headers=alice_headers,
+        json={"latitude": 47.6062, "longitude": -122.3321},
+    )
+    assert shared.status_code == 201
+    assert shared.json()["kind"] == "location"
+    assert shared.json()["latitude"] == 47.6062
+    assert shared.json()["longitude"] == -122.3321
+    assert client.get(f"/api/chats/{friendship_id}/messages", headers=bob_headers).json()[-1]["kind"] == "location"
+    assert client.post(
+        f"/api/chats/{friendship_id}/location",
+        headers=outsider_headers,
+        json={"latitude": 47, "longitude": -122},
+    ).status_code == 404
+    assert client.post(
+        f"/api/chats/{friendship_id}/location",
+        headers=alice_headers,
+        json={"latitude": 91, "longitude": 0},
+    ).status_code == 422
+    assert client.post(
+        f"/api/chats/{friendship_id}/location",
+        headers={**alice_headers, "Content-Type": "application/json"},
+        content='{"latitude":NaN,"longitude":0}',
+    ).status_code == 422
+    assert client.post("/api/blocks", headers=bob_headers, json={
+        "user_id": client.get("/api/me", headers=alice_headers).json()["id"],
+    }).status_code == 201
+    assert client.get(
+        f"/api/chats/{friendship_id}/attachments/{attachment_message['attachment']['id']}",
+        headers=alice_headers,
+    ).status_code == 404
+
+
+def test_profile_fields_and_avatar_validation_and_block_access(client):
+    alice_headers, _ = register(client, "profilealice")
+    bob_headers, _ = register(client, "profilebob")
+    updated = client.patch("/api/me", headers=alice_headers, json={"bio": "  Here to keep promises.  "})
+    assert updated.status_code == 200 and updated.json()["bio"] == "Here to keep promises."
+    assert client.patch("/api/me", headers=alice_headers, json={"bio": "x" * 281}).status_code == 422
+
+    photo = b"\x89PNG\r\n\x1a\n" + b"image"
+    avatar = client.put(
+        "/api/me/avatar",
+        headers={**alice_headers, "Content-Type": "image/png"},
+        content=photo,
+    )
+    assert avatar.status_code == 200 and avatar.json()["avatar_url"] == f"/api/users/{avatar.json()['id']}/avatar"
+    avatar_url = avatar.json()["avatar_url"]
+    assert client.get(avatar_url, headers=bob_headers).content == photo
+    assert client.put(
+        "/api/me/avatar",
+        headers={**alice_headers, "Content-Type": "image/png"},
+        content=b"<script>alert(1)</script>",
+    ).status_code == 415
+    assert client.put(
+        "/api/me/avatar",
+        headers={**alice_headers, "Content-Type": "image/png"},
+        content=b"x" * (5 * 1024 * 1024 + 1),
+    ).status_code == 413
+    assert client.get(avatar_url).status_code == 401
+
+    alice_id = avatar.json()["id"]
+    assert client.post("/api/blocks", headers=bob_headers, json={"user_id": alice_id}).status_code == 201
+    assert client.get(avatar_url, headers=bob_headers).status_code == 404
+
+
+def test_password_and_recovery_key_changes_revoke_old_tokens(client):
+    headers, registered = register(client, "securityuser")
+    changed = client.post("/api/auth/password/change", headers=headers, json={
+        "current_password": "wrong-password", "new_password": "new-password-123",
+    })
+    assert changed.status_code == 400
+    token = headers["Authorization"].split()[1]
+    with client.websocket_connect(f"/ws?token={token}") as socket:
+        changed = client.post("/api/auth/password/change", headers=headers, json={
+            "current_password": "password123", "new_password": "new-password-123",
+        })
+        closed = socket.receive()
+        assert closed["type"] == "websocket.close" and closed["code"] == 4401
+    assert changed.status_code == 200 and changed.json()["recovery_key"] is None
+    new_headers = {"Authorization": f"Bearer {changed.json()['token']}"}
+    assert client.get("/api/me", headers=headers).status_code == 401
+    assert client.get("/api/me", headers=new_headers).status_code == 200
+    assert client.post("/api/auth/login", json={
+        "email": "securityuser@example.com", "password": "password123",
+    }).status_code == 401
+    assert client.post("/api/auth/login", json={
+        "email": "securityuser@example.com", "password": "new-password-123",
+    }).status_code == 200
+
+    rotated = client.post("/api/auth/recovery-key/rotate", headers=new_headers, json={
+        "current_password": "new-password-123",
+    })
+    assert rotated.status_code == 200 and rotated.json()["recovery_key"]
+    rotated_headers = {"Authorization": f"Bearer {rotated.json()['token']}"}
+    assert client.get("/api/me", headers=new_headers).status_code == 401
+    assert client.post("/api/auth/reset", json={
+        "email": "securityuser@example.com",
+        "recovery_key": registered["recovery_key"],
+        "new_password": "should-not-work",
+    }).status_code == 400
+    reset = client.post("/api/auth/reset", json={
+        "email": "securityuser@example.com",
+        "recovery_key": rotated.json()["recovery_key"],
+        "new_password": "recovered-password",
+    })
+    assert reset.status_code == 200
+    assert client.get("/api/me", headers=rotated_headers).status_code == 401

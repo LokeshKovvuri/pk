@@ -1,48 +1,157 @@
 import json
 import time
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import SessionLocal, get_db
 from ..deps import blocked_between, current_user, membership
-from ..models import Friendship, Message, User
-from ..schemas import MessageIn, MessageOut
-from ..security import decode_token
+from ..models import ChatAttachment, Friendship, Message, User
+from ..schemas import ChatAttachmentOut, LocationIn, MessageIn, MessageOut
+from ..security import decode_token, decode_token_version
+from ..uploads import MAX_CHAT_UPLOAD_BYTES, read_bounded_upload, safe_filename, validated_content_type
 from ..ws import manager
 
 router = APIRouter(tags=["chat"])
 _calls: dict[int, tuple[int, int, str, float, bool]] = {}
 
 
+def _reject_json_constant(_: str) -> None:
+    raise ValueError("Non-finite numbers are not valid location coordinates.")
+
+
+def _message_payload(db: Session, message: Message) -> dict:
+    payload = MessageOut.model_validate(message).model_dump(mode="json")
+    if message.kind == "attachment":
+        attachment = db.scalar(select(ChatAttachment).where(ChatAttachment.message_id == message.id))
+        if attachment:
+            payload["attachment"] = ChatAttachmentOut(
+                id=attachment.id,
+                filename=attachment.filename,
+                content_type=attachment.content_type,
+                size=len(attachment.data),
+                created_at=attachment.created_at,
+            ).model_dump(mode="json")
+    return payload
+
+
 @router.get("/chats/{fid}/messages", response_model=list[MessageOut])
 def messages(fid: int, after: int = Query(0, ge=0), user: User = Depends(current_user), db: Session = Depends(get_db)):
-    membership(db, user, fid)
+    friendship = membership(db, user, fid)
+    peer_id = friendship.user_b_id if friendship.user_a_id == user.id else friendship.user_a_id
+    if blocked_between(db, user.id, peer_id):
+        raise HTTPException(404, "Conversation not found.")
     rows = db.scalars(select(Message).where(Message.friendship_id == fid, Message.id > after)
                       .order_by(Message.id.desc()).limit(200)).all()
-    return list(reversed(rows))
+    return [_message_payload(db, row) for row in reversed(rows)]
 
 
 @router.post("/chats/{fid}/messages", response_model=MessageOut, status_code=201)
 async def send(fid: int, data: MessageIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     f = membership(db, user, fid)
-    m = Message(friendship_id=fid, sender_id=user.id, text=data.text.strip())
+    peer_id = f.user_b_id if f.user_a_id == user.id else f.user_a_id
+    if blocked_between(db, user.id, peer_id):
+        raise HTTPException(404, "Conversation not found.")
+    m = Message(friendship_id=fid, sender_id=user.id, text=data.text.strip(), kind="text")
     db.add(m)
     db.commit()
-    out = MessageOut.model_validate(m).model_dump(mode="json")
+    out = _message_payload(db, m)
     await manager.send([f.user_a_id, f.user_b_id], {"type": "message", "message": out})
-    return m
+    return out
+
+
+@router.post("/chats/{fid}/location", response_model=MessageOut, status_code=201)
+async def share_location(fid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    friendship = membership(db, user, fid)
+    peer_id = friendship.user_b_id if friendship.user_a_id == user.id else friendship.user_a_id
+    if blocked_between(db, user.id, peer_id):
+        raise HTTPException(404, "Conversation not found.")
+    try:
+        body = json.loads(await request.body(), parse_constant=_reject_json_constant)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid location coordinates.") from exc
+    try:
+        data = LocationIn.model_validate(body)
+    except ValidationError as exc:
+        details = [
+            {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
+            for error in exc.errors(include_input=False)
+        ]
+        raise HTTPException(422, detail=details) from exc
+    message = Message(
+        friendship_id=fid,
+        sender_id=user.id,
+        text="Shared a one-time location",
+        kind="location",
+        latitude=data.latitude,
+        longitude=data.longitude,
+    )
+    db.add(message)
+    db.commit()
+    payload = _message_payload(db, message)
+    await manager.send([friendship.user_a_id, friendship.user_b_id], {"type": "message", "message": payload})
+    return payload
+
+
+@router.post("/chats/{fid}/attachments", response_model=MessageOut, status_code=201)
+async def upload_chat_attachment(
+    fid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    friendship = membership(db, user, fid)
+    peer_id = friendship.user_b_id if friendship.user_a_id == user.id else friendship.user_a_id
+    if blocked_between(db, user.id, peer_id):
+        raise HTTPException(404, "Conversation not found.")
+    data = await read_bounded_upload(request, MAX_CHAT_UPLOAD_BYTES)
+    content_type = validated_content_type(data, request.headers.get("content-type", ""))
+    filename = safe_filename(request.headers.get("x-file-name"), "shared-file")
+    message = Message(friendship_id=fid, sender_id=user.id, text=filename, kind="attachment")
+    db.add(message)
+    db.flush()
+    attachment = ChatAttachment(
+        friendship_id=fid, message_id=message.id, filename=filename, content_type=content_type, data=data
+    )
+    db.add(attachment)
+    db.commit()
+    payload = _message_payload(db, message)
+    await manager.send([friendship.user_a_id, friendship.user_b_id], {"type": "message", "message": payload})
+    return payload
+
+
+@router.get("/chats/{fid}/attachments/{aid}")
+def get_chat_attachment(
+    fid: int, aid: int, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    friendship = membership(db, user, fid)
+    peer_id = friendship.user_b_id if friendship.user_a_id == user.id else friendship.user_a_id
+    if blocked_between(db, user.id, peer_id):
+        raise HTTPException(404, "Attachment not found.")
+    attachment = db.get(ChatAttachment, aid)
+    if not attachment or attachment.friendship_id != fid:
+        raise HTTPException(404, "Attachment not found.")
+    disposition = "inline" if attachment.content_type.startswith("image/") else "attachment"
+    return Response(
+        content=attachment.data,
+        media_type=attachment.content_type,
+        headers={
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(attachment.filename, safe='')}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 async def ws_endpoint(ws: WebSocket, token: str = ""):
     uid = decode_token(token)
-    if uid is None:
+    token_version = decode_token_version(token)
+    if uid is None or token_version is None:
         await ws.close(code=4401)
         return
     with SessionLocal() as db:
         user = db.get(User, uid)
-        if not user or user.is_suspended:
+        if not user or user.is_suspended or user.token_version != token_version:
             await ws.close(code=4401)
             return
     await manager.connect(uid, ws)

@@ -1,7 +1,8 @@
+import math
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, computed_field, field_validator
 
 
 def _iso(d: Optional[datetime]) -> Optional[str]:
@@ -49,6 +50,13 @@ class UserOut(ORM):
     username: str
     name: str
     status: str
+    bio: str = ""
+    avatar_content_type: Optional[str] = Field(default=None, exclude=True)
+
+    @computed_field
+    @property
+    def avatar_url(self) -> Optional[str]:
+        return f"/api/users/{self.id}/avatar" if self.avatar_content_type else None
 
 
 class AuthOut(BaseModel):
@@ -63,13 +71,31 @@ class MeOut(UserOut):
     status_until: UTC = None
     streak_goal: int = 7
     is_admin: bool = False
+    follower_count: int = 0
+    following_count: int = 0
 
 
 class MeUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=40)
     status: Optional[str] = Field(default=None, max_length=100)
+    bio: Optional[str] = Field(default=None, max_length=280)
     status_hours: Optional[int] = Field(default=None, ge=0, le=168)  # 0 or missing = never clears
     streak_goal: Optional[int] = Field(default=None, ge=1, le=365)
+
+
+class UserProfileOut(UserOut):
+    follower_count: int
+    following_count: int
+    is_following: bool
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class RecoveryKeyRotateIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
 
 
 # ---- promises
@@ -168,12 +194,36 @@ class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 
 
+class ChatAttachmentOut(BaseModel):
+    id: int
+    filename: str
+    content_type: str
+    size: int
+    created_at: UTC
+
+
 class MessageOut(ORM):
     id: int
     friendship_id: int
     sender_id: int
     text: str
+    kind: str = "text"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    attachment: Optional[ChatAttachmentOut] = None
     created_at: UTC
+
+
+class LocationIn(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+    @field_validator("latitude", "longitude")
+    @classmethod
+    def finite_coordinates(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Coordinates must be finite numbers.")
+        return value
 
 
 StoryBg = Literal["", "teal", "violet", "amber", "coral", "blue", "dark"]

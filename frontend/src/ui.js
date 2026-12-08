@@ -73,9 +73,10 @@ export function setTheme(t) {
 }
 export function applyTheme() { const t = localStorage.getItem('pk-theme'); if (t) document.documentElement.dataset.theme = t; }
 
-export function avatar(name, size = 40) {
+export function avatar(name, size = 40, imageUrl = null) {
   const s = String(name || '?').trim();
   const tint = [...s].reduce((a, c) => a + c.charCodeAt(0), 0) % 4;
+  if (imageUrl) return `<img class="av av-photo" src="${attr(imageUrl)}" alt="" aria-hidden="true" style="width:${size}px;height:${size}px">`;
   return `<div class="av t${tint}" style="width:${size}px;height:${size}px;font-size:${Math.round(size / 2.4)}px">${esc(s[0] || '?').toUpperCase()}</div>`;
 }
 

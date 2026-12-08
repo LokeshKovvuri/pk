@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .models import Block, Friendship, User
-from .security import decode_token
+from .security import decode_token, decode_token_version
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -14,6 +14,8 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), d
     uid = decode_token(creds.credentials) if creds else None
     user = db.get(User, uid) if uid else None
     if not user:
+        raise HTTPException(401, "Please sign in again.")
+    if decode_token_version(creds.credentials) != user.token_version:
         raise HTTPException(401, "Please sign in again.")
     if user.is_suspended:
         raise HTTPException(403, "This account is suspended.")

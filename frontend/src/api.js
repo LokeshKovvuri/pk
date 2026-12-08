@@ -41,6 +41,31 @@ export async function api(path, { method = 'GET', body, headers = {}, contentTyp
   return res.status === 204 ? null : res.json();
 }
 
+export async function apiBlob(path) {
+  let res;
+  try {
+    res = await fetch(BASE + '/api' + path, {
+      headers: token ? { Authorization: 'Bearer ' + token } : {}
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Check your connection.');
+  }
+  if (res.status === 401 && token) {
+    setToken(null);
+    location.reload();
+    throw new Error('Please sign in again.');
+  }
+  if (!res.ok) {
+    let msg = 'Could not load the file.';
+    try {
+      const j = await res.json();
+      msg = typeof j.detail === 'string' ? j.detail : (j.detail || []).map(d => d.msg).join('. ') || msg;
+    } catch { /* keep default */ }
+    throw new Error(msg);
+  }
+  return res.blob();
+}
+
 export async function downloadFile(path, filename) {
   const res = await fetch(BASE + '/api' + path, {
     headers: token ? { Authorization: 'Bearer ' + token } : {}

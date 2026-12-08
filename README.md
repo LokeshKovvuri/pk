@@ -1,7 +1,8 @@
 # Promise Keeper
 
 Track promises you make and promises made to you, see how reliable everyone is, and share it with friends
-(chat, feed, 24-hour stories, accepted-and-confirmed shared promises, and private accountability groups).
+(chat, photo/file and one-time location sharing, feed, 24-hour stories, accepted-and-confirmed shared promises,
+one-way follows, and private accountability groups).
 
 **Stack:** Python 3.12 + FastAPI + SQLAlchemy + **PostgreSQL** with Alembic migrations (SQLite also works for quick local tests) / vanilla-JS web app built with Vite.
 In production one Docker container serves both the API and the web app.
@@ -111,12 +112,16 @@ Build with `VITE_API_URL=https://your-api.onrender.com npm run build`, host `fro
 (GitHub Pages, Cloudflare Pages), and set `CORS_ORIGINS=https://your-site` on the API.
 
 ## Security notes
-- Passwords: PBKDF2-SHA256 (600k iterations), per-user salt. Tokens: signed JWT valid 30 days (`TOKEN_HOURS`).
-- Login and password-reset attempts are throttled per email (in memory, resets on restart).
+- Passwords and recovery keys: PBKDF2-SHA256 (600k iterations), per-user salt. Tokens: signed JWT valid 30 days (`TOKEN_HOURS`); changing a password or rotating a recovery key revokes all previously issued tokens.
+- Login and password-reset attempts are throttled per email; password and recovery-key changes are throttled per account (in memory, resets on restart).
 - Every query is scoped to the signed-in user; friends-only content is checked on the server (see tests).
 - The app refuses to start in `ENV=production` without a custom `SECRET_KEY`.
 - The recovery key shown once at sign-up remains available. Email reset links are single-use and expire; configure SMTP and `FRONTEND_URL` before requesting email delivery.
 - Proof attachments are private to their owner and limited to 5 MB (JPEG, PNG, WebP, or PDF); files are stored in the database, not a public URL.
+- Chat photos and files are available only to the conversation's two current friends, limited to 10 MB, and accepted only when the detected file type matches JPEG, PNG, GIF, WebP, PDF, or plain text. They are stored in the database and deleted when the friendship ends.
+- Location is shared only after the user chooses the one-time location action; the app makes one geolocation request and does not track location in the background. Shared coordinates are visible only to the conversation's participants.
+- Profiles support a 280-character bio and a validated JPEG, PNG, GIF, or WebP picture up to 5 MB. Follows are separate from mutual friendships; signed-in users can view follower/following lists unless blocked by either account.
+- The recovery key is shown only at signup, password recovery, or explicit rotation; the server stores only its hash, so an existing key cannot be viewed again. Password and recovery-key changes require the current password and invalidate existing tokens.
 - Accountability group promises are visible only to accepted group members; membership changes and invites are checked against friendships on the server.
 - Moderation access is granted only to addresses in `ADMIN_EMAILS`. Removing a reported user suspends the account rather than deleting its records.
 
