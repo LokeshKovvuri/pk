@@ -1,3 +1,5 @@
+import { attr, avatar, esc } from './ui.js';
+
 function normalize(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
 }
@@ -9,4 +11,15 @@ export function filterAndSortPeople(people, query = '') {
     .slice()
     .sort((a, b) => a.user.name.localeCompare(b.user.name, undefined, { sensitivity: 'base' }) ||
       a.user.username.localeCompare(b.user.username, undefined, { sensitivity: 'base' }));
+}
+
+export function friendCardMarkup(friend) {
+  const { friendship_id: id, user } = friend;
+  return `<article class="p friend-card" data-chat-id="${id}">
+    <div class="person-main">${avatar(user.name, 48)}<button class="friend-open" data-act="open-chat" data-id="${id}" aria-label="Open chat with ${attr(user.name)}">
+      <span class="grow"><span class="t">${esc(user.name)}</span><span class="meta">@${esc(user.username)}</span>${user.status ? `<span class="friend-status"><span class="status-dot" aria-hidden="true"></span>${esc(user.status)}</span>` : ''}</span>
+    </button></div>
+    <div class="act"><button data-act="unfriend" data-id="${id}">Unfriend</button><button class="del" data-act="block" data-id="${user.id}">Block</button>
+      <button class="del" data-act="report" data-id="${user.id}">Report</button></div>
+  </article>`;
 }

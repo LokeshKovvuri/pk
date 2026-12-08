@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { $, actions, attr, avatar, confirmTap, esc, toast } from '../ui.js';
-import { filterAndSortPeople } from '../social.js';
+import { filterAndSortPeople, friendCardMarkup } from '../social.js';
 
 export function mount(root, ctx) {
   let friends = [], reqs = { incoming: [], outgoing: [] };
@@ -45,12 +45,7 @@ export function mount(root, ctx) {
     } else if (!matches.length) {
       list.innerHTML = '<div class="empty">No friends match that search. Try another name or username.</div>';
     } else {
-      list.innerHTML = matches.map(f => `<article class="p friend-card">
-        <div class="person-main">${avatar(f.user.name, 48)}<div class="grow"><div class="t">${esc(f.user.name)}</div><div class="meta">@${esc(f.user.username)}</div>${f.user.status ? `<div class="friend-status"><span class="status-dot" aria-hidden="true"></span>${esc(f.user.status)}</div>` : ''}</div></div>
-        <div class="act"><button class="keep" data-act="open-chat" data-id="${f.friendship_id}" aria-label="Chat with ${esc(f.user.name)}">Message</button>
-          <button data-act="unfriend" data-id="${f.friendship_id}">Unfriend</button><button class="del" data-act="block" data-id="${f.user.id}">Block</button>
-          <button class="del" data-act="report" data-id="${f.user.id}">Report</button></div>
-      </article>`).join('');
+      list.innerHTML = matches.map(friendCardMarkup).join('');
     }
   }
 
@@ -62,6 +57,7 @@ export function mount(root, ctx) {
 
   actions(root, async (act, b) => {
     const id = b.dataset.id;
+    if (act === 'open-chat') { ctx.bus.emit('open-chat', { friendship_id: Number(id) }); return; }
     if (act === 'find') {
       const name = $('#fq', root).value.trim().toLowerCase(), out = $('#fres', root);
       if (!name) { searchResult = '<p class="note">Enter a username to search.</p>'; out.innerHTML = searchResult; return; }
@@ -73,13 +69,18 @@ export function mount(root, ctx) {
       out.innerHTML = searchResult;
       return;
     }
-    if (act === 'open-chat') { ctx.bus.emit('open-chat', { friendship_id: Number(id) }); return; }
     if (act === 'add') { await api('/friends/requests', { method: 'POST', body: { username: b.dataset.name } }); searchResult = '<p class="note" role="status">Friend request sent.</p>'; $('#fres', root).innerHTML = searchResult; return; }
     if (act === 'accept') { await api(`/friends/requests/${id}/accept`, { method: 'POST' }); return load(); }
     if (act === 'decline') { await api(`/friends/requests/${id}`, { method: 'DELETE' }); return load(); }
     if (act === 'unfriend') { if (!confirmTap(b)) return; await api(`/friends/${id}`, { method: 'DELETE' }); return load(); }
     if (act === 'block') { if (!confirmTap(b, 'Tap again to block')) return; await api('/blocks', { method: 'POST', body: { user_id: +id } }); return load(); }
     if (act === 'report') { await api('/reports', { method: 'POST', body: { kind: 'user', target_id: +id } }); b.textContent = 'Reported'; }
+  });
+
+  root.addEventListener('click', e => {
+    const card = e.target.closest('.friend-card[data-chat-id]');
+    if (!card || !root.contains(card) || e.target.closest('button')) return;
+    ctx.bus.emit('open-chat', { friendship_id: Number(card.dataset.chatId) });
   });
 
   root.addEventListener('input', e => { if (e.target.id === 'friend-search') renderFriends(); });

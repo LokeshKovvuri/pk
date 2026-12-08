@@ -334,3 +334,44 @@ def test_websocket_call_signaling_requires_friendship(client):
         assert caller.receive_json()["type"] == "call_accept"
         caller.send_json({"type": "call_signal", "friendship_id": fid, "signal": {"type": "offer", "sdp": "offer"}})
         assert callee.receive_json()["signal"]["sdp"] == "offer"
+
+
+def test_call_invite_reports_offline_friend(client):
+    ha, _ = register(client, "caller_offline")
+    hb, _ = register(client, "callee_offline")
+    fid = _befriend(client, ha, hb, "callee_offline")
+    token = ha["Authorization"].split()[1]
+    with client.websocket_connect(f"/ws?token={token}") as caller:
+        caller.send_json({"type": "call_invite", "friendship_id": fid, "mode": "audio"})
+        error = caller.receive_json()
+        assert error["type"] == "call_error"
+        assert error["friendship_id"] == fid
+        assert "offline" in error["message"]
+
+
+def test_call_config_always_allows_stun_only_calls(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.routers import features
+
+    h, _ = register(client, "callconfig")
+    settings = SimpleNamespace(turn_urls=[], turn_username="", turn_credential="")
+    monkeypatch.setattr(features, "get_settings", lambda: settings)
+    response = client.get("/api/calls/config", headers=h)
+    assert response.status_code == 200
+    assert response.json() == {"ice_servers": [{"urls": "stun:stun.l.google.com:19302"}], "warning": ""}
+
+    settings.turn_urls = ["turn:relay.example.test:3478"]
+    response = client.get("/api/calls/config", headers=h)
+    assert response.status_code == 200
+    assert response.json()["ice_servers"] == [{"urls": "stun:stun.l.google.com:19302"}]
+    assert "STUN only" in response.json()["warning"]
+
+    settings.turn_username = "user"
+    settings.turn_credential = "secret"
+    response = client.get("/api/calls/config", headers=h)
+    assert response.status_code == 200
+    assert response.json()["ice_servers"] == [
+        {"urls": "stun:stun.l.google.com:19302"},
+        {"urls": ["turn:relay.example.test:3478"], "username": "user", "credential": "secret"},
+    ]

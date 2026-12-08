@@ -123,7 +123,7 @@ Build with `VITE_API_URL=https://your-api.onrender.com npm run build`, host `fro
 ## Known limits / next steps
 - The WebSocket hub is in memory: one server process only (fine for free tiers). Use Redis pub/sub to scale out.
 - PWA push requires a browser that supports Push, user permission, and your own VAPID public/private keys. When configured, this single-process server checks due reminders every 15 minutes; without VAPID configuration, reminders are limited to local browser notifications.
-- Voice/video uses WebRTC media with the existing authenticated WebSocket for friendship-checked signaling. A public STUN server is the default; configure a TURN service (`TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`) for restrictive NATs. TURN is not bundled.
+- Voice/video uses WebRTC media with the existing authenticated WebSocket for friendship-checked signaling. A public STUN server is the default and supports calls when network conditions permit. Configure a TURN service (`TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`) for restrictive NATs; TURN is not bundled. Incomplete TURN settings fall back to STUN-only and display a warning.
 - Email reset delivery requires your SMTP provider (`SMTP_HOST`, `SMTP_FROM`, optionally `SMTP_USER`/`SMTP_PASSWORD`) and `FRONTEND_URL`; no provider or credentials are bundled.
 - Proof files are stored in PostgreSQL, so plan database capacity and backups; no external object-storage service is configured.
 - Migrations that rename or drop columns need a careful look: review every generated file before committing it (Alembic cannot always tell a rename from a drop + add).
