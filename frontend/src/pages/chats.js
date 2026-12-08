@@ -1,53 +1,126 @@
 import { api } from '../api.js';
 import { $, actions, avatar, esc, toast } from '../ui.js';
+import { filterAndSortPeople } from '../social.js';
 
 export function mount(root, ctx) {
-  let friends = [], open = null, msgs = [], call = null, pendingInvite = null;
+  let friends = [], friendsLoaded = false, open = null, msgs = [], call = null, pendingInvite = null, threadLoading = false;
+  let threadError = '', callNotice = '';
   const offs = [];
 
   function paint() {
     const box = $('#msgs', root);
     if (!box) return;
-    box.innerHTML = msgs.length ? msgs.map(m => `<div class="bub ${m.sender_id === ctx.user.id ? 'me' : ''}">${esc(m.text)}</div>`).join('') : '<div class="meta">Say hello.</div>';
+    box.innerHTML = msgs.length
+      ? msgs.map(m => `<div class="bub ${m.sender_id === ctx.user.id ? 'me' : ''}">${esc(m.text)}</div>`).join('')
+      : threadLoading ? '<div class="meta">Loading messages\u2026</div>'
+        : threadError ? `<div class="empty" role="alert">${esc(threadError)}<br><button data-act="retry-thread">Try again</button></div>`
+          : '<div class="empty">No messages yet. Send a hello to get things started.</div>';
     box.scrollTop = box.scrollHeight;
   }
 
   async function loadThread() {
+    const friendshipId = open && open.friendship_id;
+    if (!friendshipId) return;
     const last = msgs.length ? msgs[msgs.length - 1].id : 0;
-    const fresh = await api(`/chats/${open.friendship_id}/messages?after=${last}`);
-    msgs = msgs.concat(fresh.filter(m => !msgs.some(x => x.id === m.id)));
+    threadLoading = true;
+    threadError = '';
     paint();
+    try {
+      const fresh = await api(`/chats/${friendshipId}/messages?after=${last}`);
+      if (!open || open.friendship_id !== friendshipId) return;
+      msgs = msgs.concat(fresh.filter(m => !msgs.some(x => x.id === m.id)));
+    } catch (e) {
+      if (!open || open.friendship_id !== friendshipId) return;
+      threadError = 'Could not load messages. Check your connection and try again.';
+      throw e;
+    } finally {
+      if (open && open.friendship_id === friendshipId) {
+        threadLoading = false;
+        paint();
+      }
+    }
+  }
+
+  function friendMarkup(f) {
+    return `<article class="p friend-card">
+      <div class="person-main">${avatar(f.user.name, 48)}<div class="grow"><div class="t">${esc(f.user.name)}</div><div class="meta">@${esc(f.user.username)}</div>${f.user.status ? `<div class="friend-status"><span class="status-dot" aria-hidden="true"></span>${esc(f.user.status)}</div>` : ''}</div></div>
+      <div class="act"><button class="keep" data-act="open" data-id="${f.friendship_id}" aria-label="Open chat with ${esc(f.user.name)}">Message</button></div>
+    </article>`;
+  }
+
+  function renderFriendList() {
+    const list = $('#chat-list', root);
+    if (!list) return;
+    const matches = filterAndSortPeople(friends, $('#chat-search', root).value);
+    $('#chat-count', root).textContent = String(matches.length);
+    list.innerHTML = !friendsLoaded
+      ? '<div class="empty">Loading your chats\u2026</div>'
+      : matches.length
+      ? matches.map(friendMarkup).join('')
+      : friends.length
+        ? '<div class="empty">No conversations match that search.</div>'
+        : '<div class="empty"><b>No chats yet</b><br>Add a friend to start a private conversation.</div>';
   }
 
   function list() {
     open = null; msgs = [];
-    root.innerHTML = friends.length
-      ? friends.map(f => `<div class="p"><div class="b" style="align-items:center;gap:12px">${avatar(f.user.name)}<div class="grow"><div class="t">${esc(f.user.name)}</div><div class="meta">@${esc(f.user.username)}${f.user.status ? ' \u00b7 ' + esc(f.user.status) : ''}</div></div></div>
-        <div class="act"><button class="keep" data-act="open" data-id="${f.friendship_id}">Chat</button></div></div>`).join('')
-      : '<div class="empty">Add a friend first, then you can chat.</div>';
+    root.innerHTML = `<div class="social-page">
+      <header class="social-intro"><h1>Chats</h1><p>Your conversations, all in one place.</p></header>
+      <section class="social-section" aria-labelledby="chats-title">
+        <div class="social-section-head"><div><h2 id="chats-title">Your people</h2><p class="sub">Choose a friend to message or call.</p></div><span id="chat-count" class="social-count"></span></div>
+        <label class="sr-only" for="chat-search">Search friends to chat with</label>
+        <input id="chat-search" type="search" placeholder="Search by name, username, or status" autocomplete="off" aria-controls="chat-list">
+        <div id="chat-list" class="social-grid" aria-live="polite"></div>
+      </section>
+    </div>`;
+    renderFriendList();
+    if (call) callPanel();
   }
 
   function thread(f) {
-    open = f; msgs = [];
-    root.innerHTML = `<button class="wide" data-act="back" style="margin:0 0 10px">Back</button>
-      <div class="group" style="margin-top:0">${esc(f.user.name)} @${esc(f.user.username)}${f.user.status ? ' \u00b7 ' + esc(f.user.status) : ''}</div>
-      <div id="msgs" class="person"></div>
-      <div class="act"><button data-act="call-audio">Voice call</button><button data-act="call-video">Video call</button></div>
-      <div class="row"><input id="ci" maxlength="1000" placeholder="Message" autocomplete="off" style="flex:3"><button class="go" data-act="send" style="flex:1">Send</button></div>`;
+    open = f; msgs = []; threadError = ''; callNotice = '';
+    root.innerHTML = `<div class="social-page chat-thread">
+      <button class="back-link" data-act="back" aria-label="Back to chats"><span aria-hidden="true">\u2190</span> All chats</button>
+      <header class="chat-header">
+        <div class="person-main">${avatar(f.user.name, 48)}<div class="grow"><h1>${esc(f.user.name)}</h1><div class="meta">@${esc(f.user.username)}${f.user.status ? ` \u00b7 ${esc(f.user.status)}` : ''}</div></div></div>
+        <div class="chat-actions" aria-label="Call actions">
+          <button data-act="call-audio" aria-label="Start voice call with ${esc(f.user.name)}"><span aria-hidden="true">\u260E</span><span>Voice</span></button>
+          <button data-act="call-video" aria-label="Start video call with ${esc(f.user.name)}"><span aria-hidden="true">\u25A3</span><span>Video</span></button>
+        </div>
+      </header>
+      <div id="call-notice" class="call-notice" role="status" aria-live="polite">${esc(callNotice)}</div>
+      <div id="msgs" class="chat-log" role="log" aria-label="Conversation with ${esc(f.user.name)}" aria-live="polite" aria-relevant="additions text"></div>
+      <form class="chat-compose" id="chat-compose" aria-label="Send a message">
+        <label class="sr-only" for="ci">Message ${esc(f.user.name)}</label>
+        <input id="ci" maxlength="1000" placeholder="Write a message\u2026" autocomplete="off">
+        <button class="go" type="submit" data-act="send" aria-label="Send message">Send</button>
+      </form>
+    </div>`;
     paint();
     loadThread().catch(e => toast(e.message));
+    if (call) callPanel();
+  }
+
+  function setCallNotice(message) {
+    callNotice = message;
+    const notice = $('#call-notice', root);
+    if (notice) notice.textContent = message;
   }
 
   function callPanel() {
     if (!call) return;
     const old = $('#call-panel', root);
     if (old) old.remove();
-    root.insertAdjacentHTML('beforeend', `<div id="call-panel" class="p">
-      <div class="rl"><b>${call.mode === 'video' ? 'Video' : 'Voice'} call</b><span id="call-state">Connecting\u2026</span></div>
-      <video id="remote-video" autoplay playsinline ${call.mode === 'video' ? '' : 'hidden'} style="width:100%;max-height:40vh;background:#000;border-radius:14px"></video>
-      <audio id="remote-audio" autoplay></audio>
-      <video id="local-video" autoplay muted playsinline ${call.mode === 'video' ? '' : 'hidden'} style="width:42%;max-height:18vh;background:#000;border-radius:14px"></video>
-      <button class="wide del" data-act="hangup">End call</button></div>`);
+    const name = call.friend ? call.friend.name : 'Friend';
+    root.insertAdjacentHTML('beforeend', `<section id="call-panel" class="call-panel" role="region" aria-label="${call.mode === 'video' ? 'Video' : 'Voice'} call">
+      <div class="call-panel-head"><div><div class="call-name">${call.mode === 'video' ? 'Video' : 'Voice'} call with ${esc(name)}</div><span id="call-state" role="status" aria-live="polite">${esc(call.status)}</span></div>
+        <button class="call-end" data-act="hangup" aria-label="End call">End call</button></div>
+      ${call.mode === 'video'
+        ? `<div class="call-video-stage"><video id="remote-video" autoplay playsinline aria-label="Video from ${esc(name)}"></video>
+          <video id="local-video" autoplay muted playsinline aria-label="Your camera preview"></video></div>`
+        : `<div class="call-voice-stage">${avatar(name, 104)}<span>${esc(name)}</span></div>`}
+      <audio id="remote-audio" autoplay ${call.mode === 'video' ? 'muted' : ''}></audio>
+    </section>`);
     const localVideo = $('#local-video', root), remoteVideo = $('#remote-video', root);
     if (localVideo) localVideo.srcObject = call.local;
     if (remoteVideo && call.remote) remoteVideo.srcObject = call.remote;
@@ -56,29 +129,69 @@ export function mount(root, ctx) {
   }
 
   async function createCall(friendshipId, mode, role) {
-    if (!navigator.mediaDevices || !window.RTCPeerConnection) throw new Error('Voice and video calls need a supported browser and a secure HTTPS connection.');
-    const { ice_servers } = await api('/calls/config');
-    const local = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
-    const peer = new RTCPeerConnection({ iceServers: ice_servers });
-    call = { friendship_id: friendshipId, mode, role, local, peer, remote: new MediaStream(), candidates: [] };
-    local.getTracks().forEach(track => peer.addTrack(track, local));
-    peer.ontrack = event => {
-      event.streams[0].getTracks().forEach(track => call && call.remote.addTrack(track));
+    if (!navigator.mediaDevices || !window.RTCPeerConnection) {
+      const error = new Error('Calls need a supported browser and a secure HTTPS connection.');
+      setCallNotice(error.message);
+      throw error;
+    }
+    setCallNotice(`Allow microphone${mode === 'video' ? ' and camera' : ''} access to start your call.`);
+    let local, peer;
+    try {
+      const { ice_servers } = await api('/calls/config');
+      local = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
+      peer = new RTCPeerConnection({ iceServers: ice_servers });
+      call = {
+        friendship_id: friendshipId, mode, role, local, peer, remote: new MediaStream(), candidates: [],
+        status: role === 'caller' ? 'Calling\u2026 Waiting for your friend.' : 'Connecting your call.',
+        friend: friends.find(f => f.friendship_id === friendshipId)?.user
+      };
+      local.getTracks().forEach(track => peer.addTrack(track, local));
+      peer.ontrack = event => {
+        const stream = event.streams[0];
+        if (stream) stream.getTracks().forEach(track => call && call.remote.addTrack(track));
+        else if (call) call.remote.addTrack(event.track);
+        callPanel();
+      };
+      peer.onicecandidate = event => {
+        if (event.candidate && call) ctx.sendSocket({ type: 'call_signal', friendship_id: friendshipId, signal: { type: 'candidate', candidate: event.candidate } });
+      };
+      peer.onconnectionstatechange = () => {
+        if (!call || call.peer !== peer) return;
+        const status = {
+          new: 'Setting up your connection\u2026',
+          connecting: 'Connecting\u2026',
+          connected: 'Connected',
+          disconnected: 'Connection interrupted. Reconnecting\u2026',
+          failed: 'The connection failed. Check your network and try again.',
+          closed: 'Call ended.'
+        }[peer.connectionState] || 'Connecting\u2026';
+        call.status = status;
+        const state = $('#call-state', root);
+        if (state) state.textContent = status;
+        if (peer.connectionState === 'failed') {
+          setCallNotice(status);
+          endCall();
+        } else if (peer.connectionState === 'closed') endCall(false);
+      };
       callPanel();
-    };
-    peer.onicecandidate = event => {
-      if (event.candidate && call) ctx.sendSocket({ type: 'call_signal', friendship_id: friendshipId, signal: { type: 'candidate', candidate: event.candidate } });
-    };
-    peer.onconnectionstatechange = () => {
-      const state = $('#call-state', root);
-      if (state && call) state.textContent = peer.connectionState;
-      if (peer.connectionState === 'failed' || peer.connectionState === 'closed') endCall(false);
-    };
-    callPanel();
-    return call;
+      setCallNotice('');
+      return call;
+    } catch (error) {
+      if (peer) peer.close();
+      if (local) local.getTracks().forEach(track => track.stop());
+      const message = error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError'
+        ? `Microphone${mode === 'video' ? ' and camera' : ''} access was blocked. Allow access in your browser settings and try again.`
+        : error.name === 'NotFoundError'
+          ? `No microphone${mode === 'video' ? ' or camera' : ''} was found. Connect a device and try again.`
+          : error.message || 'Could not start the call. Try again.';
+      call = null;
+      setCallNotice(message);
+      throw error;
+    }
   }
 
   async function sendOffer() {
+    if (!call) return;
     const offer = await call.peer.createOffer();
     await call.peer.setLocalDescription(offer);
     ctx.sendSocket({ type: 'call_signal', friendship_id: call.friendship_id, signal: { type: 'offer', sdp: offer.sdp } });
@@ -116,6 +229,7 @@ export function mount(root, ctx) {
     current.peer.close();
     current.local.getTracks().forEach(track => track.stop());
     $('#call-panel', root)?.remove();
+    if (notify) setCallNotice('Call ended.');
   }
 
   function showIncoming(event) {
@@ -125,8 +239,9 @@ export function mount(root, ctx) {
       return;
     }
     pendingInvite = event;
-    root.insertAdjacentHTML('afterbegin', `<div id="call-invite" class="p"><b>Incoming ${event.mode} call from ${esc(friend.user.name)}</b>
-      <div class="act"><button class="keep" data-act="accept-call">Accept</button><button data-act="decline-call">Decline</button></div></div>`);
+    root.insertAdjacentHTML('afterbegin', `<section id="call-invite" class="call-invite" role="alert">
+      <div class="person-main">${avatar(friend.user.name)}<div><b>Incoming ${event.mode} call</b><div class="meta">From ${esc(friend.user.name)}</div></div></div>
+      <div class="act"><button class="keep" data-act="accept-call">Accept call</button><button data-act="decline-call">Decline</button></div></section>`);
   }
 
   offs.push(ctx.bus.on('message', ({ message }) => {
@@ -136,16 +251,24 @@ export function mount(root, ctx) {
   offs.push(ctx.bus.on('socket-open', () => { if (open) loadThread().catch(() => {}); }));
   offs.push(ctx.bus.on('call_invite', event => showIncoming(event)));
   offs.push(ctx.bus.on('call_accept', event => {
-    if (call && call.role === 'caller' && call.friendship_id === event.friendship_id) sendOffer().catch(error => toast(error.message));
+    if (call && call.role === 'caller' && call.friendship_id === event.friendship_id) {
+      call.status = 'Accepted. Connecting\u2026';
+      callPanel();
+      sendOffer().catch(error => { setCallNotice(error.message); toast(error.message); endCall(); });
+    }
   }));
   offs.push(ctx.bus.on('call_decline', event => {
-    if (call && call.friendship_id === event.friendship_id) { toast('Call declined'); endCall(false); }
+    if (call && call.friendship_id === event.friendship_id) { setCallNotice('Your friend declined the call.'); toast('Call declined'); endCall(false); }
   }));
-  offs.push(ctx.bus.on('call_signal', event => receiveSignal(event).catch(error => { toast(error.message); endCall(); })));
+  offs.push(ctx.bus.on('call_signal', event => receiveSignal(event).catch(error => { setCallNotice(error.message); toast(error.message); endCall(); })));
   offs.push(ctx.bus.on('call_end', event => {
-    if (call && call.friendship_id === event.friendship_id) { toast('Call ended'); endCall(false); }
+    if (call && call.friendship_id === event.friendship_id) { setCallNotice('Your friend ended the call.'); toast('Call ended'); endCall(false); }
   }));
 
+  root.addEventListener('input', e => { if (e.target.id === 'chat-search') renderFriendList(); });
+  root.addEventListener('submit', e => {
+    if (e.target.id === 'chat-compose') e.preventDefault();
+  });
   root.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'ci') { e.preventDefault(); root.querySelector('[data-act="send"]').click(); } });
   actions(root, async (act, b) => {
     if (act === 'open') return thread(friends.find(f => f.friendship_id === +b.dataset.id));
@@ -161,7 +284,11 @@ export function mount(root, ctx) {
       const invite = pendingInvite;
       pendingInvite = null;
       $('#call-invite', root)?.remove();
-      await createCall(invite.friendship_id, invite.mode, 'receiver');
+      try { await createCall(invite.friendship_id, invite.mode, 'receiver'); }
+      catch (error) {
+        ctx.sendSocket({ type: 'call_decline', friendship_id: invite.friendship_id, mode: invite.mode });
+        throw error;
+      }
       ctx.sendSocket({ type: 'call_accept', friendship_id: invite.friendship_id, mode: invite.mode });
       return;
     }
@@ -172,15 +299,29 @@ export function mount(root, ctx) {
       return;
     }
     if (act === 'hangup') return endCall();
+    if (act === 'retry-thread') return loadThread();
     if (act === 'send') {
       const input = $('#ci', root), text = input.value.trim();
-      if (!text) return;
+      if (!text || !open) return;
+      const friendshipId = open.friendship_id;
+      const m = await api(`/chats/${friendshipId}/messages`, { method: 'POST', body: { text } });
+      if (!open || open.friendship_id !== friendshipId) return;
       input.value = '';
-      const m = await api(`/chats/${open.friendship_id}/messages`, { method: 'POST', body: { text } });
       if (!msgs.some(x => x.id === m.id)) { msgs.push(m); paint(); }
     }
   });
 
-  api('/friends').then(f => { friends = f; list(); }).catch(e => toast(e.message));
+  api('/friends').then(f => {
+    friends = f;
+    friendsLoaded = true;
+    const initial = friends.find(friend => friend.friendship_id === ctx.friendshipId);
+    if (initial) thread(initial);
+    else list();
+  }).catch(e => {
+    friendsLoaded = true;
+    toast(e.message);
+    root.innerHTML = `<div class="social-page"><div class="empty" role="alert">Couldn\u2019t load your chats. ${esc(e.message)}</div></div>`;
+  });
+  list();
   return () => { endCall(); offs.forEach(off => off()); };
 }
