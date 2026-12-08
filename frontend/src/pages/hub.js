@@ -22,11 +22,12 @@ export function mount(root, ctx) {
   const offOpenChat = ctx.bus.on('open-chat', ({ friendship_id }) => {
     if (Number.isInteger(friendship_id)) show('chats', friendship_id);
   });
+  const offOpenFriends = ctx.bus.on('open-friends', () => show('friends'));
   const offCallInvite = ctx.bus.on('call_invite', event => {
     if (sub !== 'chats') show('chats', null, event);
   });
   const incomingCallInvite = ctx.takeIncomingCallInvite();
   if (incomingCallInvite) show('chats', null, incomingCallInvite);
   else show(sub);
-  return () => { cleanup && cleanup(); offOpenChat(); offCallInvite(); };
+  return () => { cleanup && cleanup(); offOpenChat(); offOpenFriends(); offCallInvite(); };
 }

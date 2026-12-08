@@ -13,11 +13,15 @@ export function filterAndSortPeople(people, query = '') {
       a.user.username.localeCompare(b.user.username, undefined, { sensitivity: 'base' }));
 }
 
+function statusMarkup(status) {
+  return status ? `<span class="friend-status"><span class="status-label">Status</span>${esc(status)}</span>` : '';
+}
+
 export function friendCardMarkup(friend) {
   const { friendship_id: id, user } = friend;
   return `<article class="p friend-card" data-chat-id="${id}">
     <div class="person-main">${avatar(user.name, 48, user.avatarObjectUrl)}<button class="friend-open" data-act="open-chat" data-id="${id}" aria-label="Open chat with ${attr(user.name)}">
-      <span class="grow"><span class="t">${esc(user.name)}</span><span class="meta">@${esc(user.username)}</span>${user.status ? `<span class="friend-status"><span class="status-dot" aria-hidden="true"></span>${esc(user.status)}</span>` : ''}</span>
+      <span class="grow"><span class="t">${esc(user.name)}</span><span class="meta">@${esc(user.username)}</span>${statusMarkup(user.status)}</span>
     </button></div>
     <div class="act"><button data-act="unfriend" data-id="${id}">Unfriend</button><button class="del" data-act="block" data-id="${user.id}">Block</button>
       <button class="del" data-act="report" data-id="${user.id}">Report</button></div>
@@ -27,6 +31,6 @@ export function friendCardMarkup(friend) {
 export function chatFriendCardMarkup(friend) {
   const { friendship_id: id, user } = friend;
   return `<article class="p friend-card chat-friend-card" data-chat-id="${id}" role="button" tabindex="0" aria-label="Open chat with ${attr(user.name)}">
-    <div class="person-main">${avatar(user.name, 48, user.avatarObjectUrl)}<div class="grow"><div class="t">${esc(user.name)}</div><div class="meta">@${esc(user.username)}</div>${user.status ? `<div class="friend-status"><span class="status-dot" aria-hidden="true"></span>${esc(user.status)}</div>` : ''}</div></div>
+    <div class="person-main">${avatar(user.name, 48, user.avatarObjectUrl)}<div class="grow"><div class="t">${esc(user.name)}</div><div class="meta">@${esc(user.username)}</div>${statusMarkup(user.status)}</div></div>
   </article>`;
 }

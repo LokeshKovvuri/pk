@@ -29,6 +29,8 @@ test('friend cards use the friend identity as an accessible chat action and reta
     });
     assert.match(markup, /data-chat-id="7"/);
     assert.match(markup, /<button[^>]+data-act="open-chat"[^>]+aria-label="Open chat with Alex Kim"/);
+    assert.match(markup, /<span class="status-label">Status<\/span>At work/);
+    assert.doesNotMatch(markup, /status-dot/);
     assert.doesNotMatch(markup, />Message</);
     assert.match(markup, /data-act="unfriend"/);
     assert.match(markup, /data-act="block"/);
@@ -49,6 +51,8 @@ test('chat friend rows open chats without a Message button and are keyboard-acce
     });
     assert.match(markup, /data-chat-id="7"/);
     assert.match(markup, /role="button" tabindex="0" aria-label="Open chat with Alex Kim"/);
+    assert.match(markup, /<span class="status-label">Status<\/span>At work/);
+    assert.doesNotMatch(markup, /status-dot/);
     assert.match(markup, />Alex Kim</);
     assert.doesNotMatch(markup, />Message</);
     assert.doesNotMatch(markup, /<button/);
