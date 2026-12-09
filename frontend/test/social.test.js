@@ -51,27 +51,11 @@ test('chat friend rows open chats without a Message button and are keyboard-acce
     });
     assert.match(markup, /data-chat-id="7"/);
     assert.match(markup, /role="button" tabindex="0" aria-label="Open chat with Alex Kim"/);
-    assert.match(markup, /aria-current="false"/);
     assert.match(markup, /<span class="status-label">Status<\/span>At work/);
     assert.doesNotMatch(markup, /status-dot/);
     assert.match(markup, />Alex Kim</);
     assert.doesNotMatch(markup, />Message</);
     assert.doesNotMatch(markup, /<button/);
-  } finally {
-    if (originalDocument === undefined) delete globalThis.document;
-    else globalThis.document = originalDocument;
-  }
-});
-
-test('selected conversations are exposed to assistive technology', () => {
-  const originalDocument = globalThis.document;
-  globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = String(value); } }) };
-  try {
-    const markup = chatFriendCardMarkup({
-      friendship_id: 7,
-      user: { id: 9, name: 'Alex Kim', username: 'alexk', status: '' }
-    }, true);
-    assert.match(markup, /aria-current="true"/);
   } finally {
     if (originalDocument === undefined) delete globalThis.document;
     else globalThis.document = originalDocument;

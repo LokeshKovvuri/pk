@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { $, actions, ago, attr, avatar, confirmTap, esc, toast } from '../ui.js';
+import { $, actions, ago, avatar, confirmTap, esc, toast } from '../ui.js';
 
 const BGS = ['teal', 'violet', 'amber', 'coral', 'blue', 'dark'];
 const STORY_MS = 5000;
@@ -90,19 +90,13 @@ export function mount(root, ctx) {
     timer = setTimeout(next, STORY_MS);
   }
 
-  root.innerHTML = `<div class="updates-page">
-    <header class="social-intro"><p class="chat-eyebrow">Your circle</p><h1>Updates</h1><p>Small moments and milestones from people you care about.</p></header>
-    <section class="p update-composer" aria-labelledby="update-compose-title">
-      <div class="community-section-heading"><div><h2 id="update-compose-title">Share a moment</h2><p>Celebrate progress with your friends.</p></div><span aria-hidden="true">✳</span></div>
-      <label class="sr-only" for="pt">Write an update</label>
-      <textarea id="pt" maxlength="500" placeholder="A small win worth sharing…"></textarea>
-      <label class="sr-only" for="pk">Choose where to share</label>
-      <select id="pk" style="margin-top:8px"><option value="post">Post to feed</option><option value="story">Story (disappears in 24 hours)</option></select>
-      <div class="bgc" id="bgrow" hidden role="group" aria-label="Story background">${BGS.map(b => `<button type="button" class="bg-${b}" data-act="bg" data-b="${b}" aria-label="${b} background"></button>`).join('')}</div>
-      <div class="update-compose-actions"><button class="wide" data-act="score">Add your reliability score</button><button class="wide go" data-act="share">Share update</button></div>
-    </section>
-    <section aria-label="Friends' updates"><div id="fl"></div><button class="wide update-refresh" data-act="refresh">Refresh updates</button></section>
-  </div>`;
+  root.innerHTML = `<div class="p"><label for="pt" style="margin-top:0">Share something</label>
+    <textarea id="pt" maxlength="500" placeholder="Kept my promise to Sam today!"></textarea>
+    <select id="pk" style="margin-top:8px"><option value="post">Post to feed</option><option value="story">Story (disappears in 24 hours)</option></select>
+    <div class="bgc" id="bgrow" hidden role="group" aria-label="Story background">${BGS.map(b => `<button type="button" class="bg-${b}" data-act="bg" data-b="${b}" aria-label="${b} background"></button>`).join('')}</div>
+    <button class="wide" data-act="score">Fill in my reliability score</button>
+    <button class="wide go" data-act="share">Share</button></div>
+    <div id="fl"></div><button class="wide" data-act="refresh">Refresh</button>`;
 
   root.addEventListener('change', e => { if (e.target.id === 'pk') { kind = e.target.value; draw(); } });
   document.addEventListener('keydown', onKey);
