@@ -90,6 +90,12 @@ npm run dev
 
 To run the tests against PostgreSQL too: `TEST_DATABASE_URL=postgresql://.../pk_tests pytest -q` (use a fresh database each time).
 
+## Responsive UI smoke test
+
+The web app uses a desktop sidebar and a mobile bottom navigation, plus a coral/navy palette with dark-mode support. The browser smoke test covers registration, authentication controls, creating a promise, the reset-email error path without SMTP, and navigation at 320, 390, 768, 1024 and 1440 CSS pixels.
+
+Use a **throwaway local database** for this test. Build the frontend with `npm ci && npm run build`, then run the backend locally on port 4177 with `DATABASE_URL=sqlite:///./pk_smoke.db`. With Python Playwright and Chromium installed, run `python frontend/test/responsive_smoke.py` from the repo root. Set `PK_CHROMIUM_PATH` to your Chromium executable when using a custom browser. The script refuses non-local URLs.
+
 ## Deploy for free
 
 You need a **Postgres database that does not expire** and **a host for the container**.
