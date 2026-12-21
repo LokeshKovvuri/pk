@@ -40,7 +40,7 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Email me a password reset link").click()
     page.locator("#a-email").fill(email)
     with page.expect_response(lambda res: "/api/auth/password-reset/request" in res.url):
-        page.get_by_role("button", name="Send reset link").click()
+        page.locator("#a-email").press("Enter")
     # SMTP is intentionally unavailable on this isolated test; see real server error, not JS failure.
     expect(page.locator("#a-err")).to_contain_text("not configured")
     page.get_by_role("button", name="Back to log in").click()
@@ -49,10 +49,13 @@ with sync_playwright() as p:
     page.locator("#a-username").fill(f"preview_{suffix}")
     page.locator("#a-email").fill(email)
     page.locator("#a-pass").fill(password)
-    page.get_by_role("button", name="Create account", exact=True).click()
+    page.locator("#a-pass").press("Enter")
     page.get_by_role("button", name="I saved it, continue").click()
     expect(page.locator("#page-title")).to_have_text("Your promises")
+    expect(page.locator("#a-form")).to_have_count(0)
     page.get_by_role("button", name="+ New promise").click()
+    # The discarded auth subtree must not intercept Enter in the signed-in UI.
+    assert page.locator("#f-text").evaluate("(el) => el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}))")
     page.locator("#f-text").fill("Share travel photos")
     page.locator("#f-person").fill("Alex")
     page.get_by_role("button", name="Save promise").click()
