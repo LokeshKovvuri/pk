@@ -48,7 +48,7 @@ export function mount(root, ctx) {
       <section class="social-section" aria-labelledby="friends-title">
         <div class="social-section-head"><div><h2 id="friends-title">Your friends</h2><p class="sub">Jump into a conversation anytime.</p></div><span id="friend-count" class="social-count"></span></div>
         <label class="sr-only" for="friend-search">Search friends</label>
-        <input id="friend-search" type="search" placeholder="Search friends by name, username, or status" autocomplete="off" aria-controls="friend-list" value="${esc(keep)}">
+        <input id="friend-search" type="search" placeholder="Search friends by name, username, or status" autocomplete="off" aria-controls="friend-list" value="${attr(keep)}">
         <div id="friend-list" class="social-grid" aria-live="polite"></div>
       </section>
     </div>`;
@@ -74,6 +74,7 @@ export function mount(root, ctx) {
   }
 
   async function load() {
+    loadError = '';
     try { [friends, reqs] = await Promise.all([api('/friends'), api('/friends/requests')]); }
     catch (e) { loadError = e.message; throw e; }
     finally { loading = false; draw(); }

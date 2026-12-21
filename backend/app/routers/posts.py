@@ -36,15 +36,21 @@ def _visible(db: Session, me: User, post: Post) -> bool:
 def feed(user: User = Depends(current_user), db: Session = Depends(get_db)):
     authors = friend_ids(db, user.id) | {user.id}
     now = utcnow()
-    rows = db.scalars(select(Post).where(Post.author_id.in_(authors)).order_by(Post.created_at.desc()).limit(120)).all()
-    stories = [p for p in rows if p.kind == "story" and p.expires_at and p.expires_at > now]
-    posts = [p for p in rows if p.kind == "post"][:50]
+    # Query the two streams independently. Expired stories must not consume
+    # the feed window and hide actual posts behind a wall of old stories.
+    stories = db.scalars(select(Post).where(Post.author_id.in_(authors), Post.kind == "story",
+                                            Post.expires_at > now).order_by(Post.created_at.desc(), Post.id.desc()).limit(120)).all()
+    posts = db.scalars(select(Post).where(Post.author_id.in_(authors), Post.kind == "post")
+                                    .order_by(Post.created_at.desc(), Post.id.desc()).limit(50)).all()
     return FeedOut(stories=_out(db, stories, user), posts=_out(db, posts, user))
 
 
 @router.post("/posts", response_model=PostOut, status_code=201)
 def create_post(data: PostIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    p = Post(author_id=user.id, kind=data.kind, text=data.text.strip(), bg=data.bg if data.kind == "story" else "",
+    text = data.text.strip()
+    if not text:
+        raise HTTPException(422, "Write something first.")
+    p = Post(author_id=user.id, kind=data.kind, text=text, bg=data.bg if data.kind == "story" else "",
              expires_at=utcnow() + timedelta(hours=24) if data.kind == "story" else None)
     db.add(p)
     db.commit()
@@ -81,7 +87,7 @@ def toggle_like(pid: int, user: User = Depends(current_user), db: Session = Depe
 def view_story(pid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Record that the signed-in user saw a friend's story (shown to the author as "Seen by")."""
     p = db.get(Post, pid)
-    if not p or p.kind != "story" or not _visible(db, user, p):
+    if not p or p.kind != "story" or not p.expires_at or p.expires_at <= utcnow() or not _visible(db, user, p):
         raise HTTPException(404, "Story not found")
     if p.author_id != user.id and not db.get(StoryView, (pid, user.id)):
         db.add(StoryView(post_id=pid, viewer_id=user.id))

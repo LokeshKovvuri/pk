@@ -34,3 +34,10 @@ export function chatFriendCardMarkup(friend) {
     <div class="person-main">${avatar(user.name, 48, user.avatarObjectUrl)}<div class="grow"><div class="t">${esc(user.name)}</div><div class="meta">@${esc(user.username)}</div>${statusMarkup(user.status)}</div></div>
   </article>`;
 }
+
+// REST backfill and live WebSocket events may arrive in either order.
+export function mergeMessages(existing, incoming) {
+  const merged = new Map(existing.map(message => [message.id, message]));
+  for (const message of incoming) merged.set(message.id, message);
+  return [...merged.values()].sort((a, b) => a.id - b.id);
+}

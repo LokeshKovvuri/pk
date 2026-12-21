@@ -1,6 +1,6 @@
 import { api, apiBlob } from '../api.js';
 import { $, actions, attr, avatar, esc, toast } from '../ui.js';
-import { chatFriendCardMarkup, filterAndSortPeople } from '../social.js';
+import { chatFriendCardMarkup, filterAndSortPeople, mergeMessages } from '../social.js';
 
 export function mount(root, ctx) {
   let friends = [], friendsLoaded = false, open = null, msgs = [], call = null, callStarting = false;
@@ -8,6 +8,7 @@ export function mount(root, ctx) {
   let threadError = '', friendsError = '', callNotice = '', disposed = false;
   const offs = [];
   const attachmentUrls = new Map();
+  const sending = new Set();
   const friendAvatarUrls = new Set();
 
   function clearAttachmentUrls() {
@@ -72,7 +73,7 @@ export function mount(root, ctx) {
     try {
       const fresh = await api(`/chats/${friendshipId}/messages?after=${last}`);
       if (!open || open.friendship_id !== friendshipId) return;
-      msgs = msgs.concat(fresh.filter(m => !msgs.some(x => x.id === m.id)));
+      msgs = mergeMessages(msgs, fresh);
     } catch (e) {
       if (!open || open.friendship_id !== friendshipId) return;
       threadError = 'Could not load messages. Check your connection and try again.';
@@ -130,11 +131,11 @@ export function mount(root, ctx) {
         </div>
       </header>
       <div id="call-notice" class="call-notice" role="status" aria-live="polite">${esc(callNotice)}</div>
-      <div id="msgs" class="chat-log" role="log" aria-label="Conversation with ${esc(f.user.name)}" aria-live="polite" aria-relevant="additions text"></div>
+      <div id="msgs" class="chat-log" role="log" aria-label="Conversation with ${attr(f.user.name)}" aria-live="polite" aria-relevant="additions text"></div>
       <form class="chat-compose" id="chat-compose" aria-label="Send a message">
         <label class="sr-only" for="ci">Message ${esc(f.user.name)}</label>
         <input id="ci" maxlength="1000" placeholder="Write a message\u2026" autocomplete="off">
-        <button class="go" type="submit" data-act="send" aria-label="Send message">Send</button>
+        <button class="go" type="submit" data-act="send" aria-label="Send message" ${sending.has(f.friendship_id) ? "disabled" : ""}>Send</button>
       </form>
       <div class="chat-share-actions" aria-label="Share with ${attr(f.user.name)}">
         <button type="button" data-act="choose-file" title="Share a photo or file">Photo or file</button>
@@ -186,7 +187,7 @@ export function mount(root, ctx) {
       <div class="call-panel-head"><div><div class="call-name">${call.mode === 'video' ? 'Video' : 'Voice'} call with ${esc(name)}</div><span id="call-state" role="status" aria-live="polite">${esc(call.status)}</span>${call.warning ? `<span class="call-warning">${esc(call.warning)}</span>` : ''}</div>
         <button class="call-end" data-act="hangup" aria-label="End call">End call</button></div>
       ${call.mode === 'video'
-        ? `<div class="call-video-stage"><video id="remote-video" autoplay playsinline aria-label="Video from ${esc(name)}"></video>
+        ? `<div class="call-video-stage"><video id="remote-video" autoplay playsinline aria-label="Video from ${attr(name)}"></video>
           <video id="local-video" autoplay muted playsinline aria-label="Your camera preview"></video></div>`
         : `<div class="call-voice-stage">${avatar(name, 104, open && open.user.avatarObjectUrl)}<span>${esc(name)}</span></div>`}
       <audio id="remote-audio" autoplay ${call.mode === 'video' ? 'muted' : ''}></audio>
@@ -381,7 +382,7 @@ export function mount(root, ctx) {
   }
 
   offs.push(ctx.bus.on('message', ({ message }) => {
-    if (open && message.friendship_id === open.friendship_id && !msgs.some(m => m.id === message.id)) { msgs.push(message); paint(); }
+    if (open && message.friendship_id === open.friendship_id && !msgs.some(m => m.id === message.id)) { msgs = mergeMessages(msgs, [message]); paint(); }
     else if (message.sender_id !== ctx.user.id && !open) toast('New message');
   }));
   offs.push(ctx.bus.on('socket-open', () => { if (open) loadThread().catch(() => {}); }));
@@ -426,8 +427,8 @@ export function mount(root, ctx) {
         contentType: file.type,
         headers: { 'X-File-Name': encodeURIComponent(file.name) }
       });
-      if (!open || open.friendship_id !== friendshipId) return;
-      if (!msgs.some(x => x.id === message.id)) msgs.push(message);
+      if (disposed || !open || open.friendship_id !== friendshipId) return;
+      msgs = mergeMessages(msgs, [message]);
       paint();
       toast('File shared with this conversation.');
     } catch (error) { toast(error.message); }
@@ -512,7 +513,8 @@ export function mount(root, ctx) {
         method: 'POST',
         body: { latitude: position.coords.latitude, longitude: position.coords.longitude }
       });
-      if (!msgs.some(x => x.id === message.id)) msgs.push(message);
+      if (disposed || !open || open.friendship_id !== friendshipId) return;
+      msgs = mergeMessages(msgs, [message]);
       paint();
       toast('One-time location shared with this conversation.');
       return;
@@ -521,10 +523,23 @@ export function mount(root, ctx) {
       const input = $('#ci', root), text = input.value.trim();
       if (!text || !open) return;
       const friendshipId = open.friendship_id;
-      const m = await api(`/chats/${friendshipId}/messages`, { method: 'POST', body: { text } });
-      if (!open || open.friendship_id !== friendshipId) return;
-      input.value = '';
-      if (!msgs.some(x => x.id === m.id)) { msgs.push(m); paint(); }
+      if (sending.has(friendshipId)) return;
+      sending.add(friendshipId);
+      b.disabled = true;
+      try {
+        const m = await api(`/chats/${friendshipId}/messages`, { method: 'POST', body: { text } });
+        if (disposed || !open || open.friendship_id !== friendshipId) return;
+        const current = $('#ci', root);
+        if (current === input && current.value.trim() === text) current.value = '';
+        msgs = mergeMessages(msgs, [m]);
+        paint();
+      } finally {
+        sending.delete(friendshipId);
+        if (!disposed && open?.friendship_id === friendshipId) {
+          const send = root.querySelector('[data-act="send"]');
+          if (send) send.disabled = false;
+        }
+      }
     }
   });
 

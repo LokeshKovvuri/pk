@@ -1,12 +1,12 @@
 import { api } from '../api.js';
-import { $, actions, ago, avatar, confirmTap, esc, toast } from '../ui.js';
+import { $, actions, ago, attr, avatar, confirmTap, esc, toast } from '../ui.js';
 
 const BGS = ['teal', 'violet', 'amber', 'coral', 'blue', 'dark'];
 const STORY_MS = 5000;
 
 export function mount(root, ctx) {
   let data = { stories: [], posts: [] }, kind = 'post', bg = 'teal', timer, viewer = null, order = [];
-  let loaded = false, loading = false, feedError = '', disposed = false;
+  let loaded = false, loading = false, feedError = '', disposed = false, requestVersion = 0, sharing = false;
 
   const unseen = g => (g.items.some(s => !s.viewed) ? 1 : 0);
   function groups() {
@@ -49,17 +49,20 @@ export function mount(root, ctx) {
   }
 
   async function load() {
+    const version = ++requestVersion;
     loading = true;
     feedError = '';
     draw();
     try {
-      data = await api('/feed');
+      const nextData = await api('/feed');
+      if (disposed || version !== requestVersion) return;
+      data = nextData;
       loaded = true;
     } catch {
+      if (disposed || version !== requestVersion) return;
       feedError = 'Could not load your feed. Check your connection and try again.';
     } finally {
-      loading = false;
-      if (!disposed) draw();
+      if (!disposed && version === requestVersion) { loading = false; draw(); }
     }
   }
 
@@ -128,12 +131,21 @@ export function mount(root, ctx) {
       return;
     }
     if (act === 'share') {
+      if (sharing) return;
+      const composer = $('#pt', root);
       const text = $('#pt', root).value.trim();
       if (!text) return toast('Write something first.');
-      await api('/posts', { method: 'POST', body: { kind, text, bg: kind === 'story' ? bg : '' } });
-      $('#pt', root).value = '';
-      toast(kind === 'story' ? 'Story added' : 'Posted');
-      return load();
+      const submittedKind = kind;
+      sharing = true;
+      b.disabled = true;
+      try {
+        await api('/posts', { method: 'POST', body: { kind: submittedKind, text, bg: submittedKind === 'story' ? bg : '' } });
+        if (disposed) return;
+        if (composer.value.trim() === text) composer.value = '';
+        toast(submittedKind === 'story' ? 'Story added' : 'Posted');
+        await load();
+      } finally { sharing = false; b.disabled = false; }
+      return;
     }
     if (act === 'like') { await api(`/posts/${b.dataset.id}/like`, { method: 'POST' }); return load(); }
     if (act === 'report') { await api('/reports', { method: 'POST', body: { kind: 'post', target_id: +b.dataset.id } }); b.textContent = 'Reported'; return; }

@@ -548,3 +548,28 @@ def test_password_and_recovery_key_changes_revoke_old_tokens(client):
     })
     assert reset.status_code == 200
     assert client.get("/api/me", headers=rotated_headers).status_code == 401
+
+
+def test_expired_stories_do_not_displace_posts_or_receive_views(client):
+    from datetime import timedelta
+    from app.db import SessionLocal
+    from app.models import Post, utcnow
+
+    ha, a = register(client, "freshfeedowner")
+    hb, _ = register(client, "freshfeedfriend")
+    _befriend(client, ha, hb, "freshfeedfriend")
+    post = client.post("/api/posts", headers=ha, json={"kind": "post", "text": "Keep this post visible."}).json()
+    active = client.post("/api/posts", headers=ha, json={"kind":"story", "text":"Current story"}).json()
+    assert client.post("/api/posts", headers=ha, json={"kind":"post","text":"  "}).status_code == 422
+    with SessionLocal() as db:
+        expired_at = utcnow() - timedelta(seconds=1)
+        # Populate more expired stories than the original combined query window.
+        expired = [Post(author_id=a["user"]["id"],kind="story",text=f"Expired {i}",
+                        expires_at=expired_at,created_at=utcnow()+timedelta(seconds=i+1)) for i in range(125)]
+        db.add_all(expired)
+        db.commit()
+        old_id = expired[0].id
+    feed = client.get("/api/feed",headers=hb).json()
+    assert [p["id"] for p in feed["posts"]] == [post["id"]]
+    assert [p["id"] for p in feed["stories"]] == [active["id"]]
+    assert client.post(f"/api/posts/{old_id}/view",headers=hb).status_code == 404
