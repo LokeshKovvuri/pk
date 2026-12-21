@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chatFriendCardMarkup, filterAndSortPeople, friendCardMarkup } from '../src/social.js';
+import { chatFriendCardMarkup, filterAndSortPeople, friendCardMarkup, mergeMessages } from '../src/social.js';
 
 const people = [
   { friendship_id: 3, user: { name: 'Zoe Park', username: 'zoe', status: 'Traveling' } },
@@ -60,4 +60,13 @@ test('chat friend rows open chats without a Message button and are keyboard-acce
     if (originalDocument === undefined) delete globalThis.document;
     else globalThis.document = originalDocument;
   }
+});
+
+
+test('merging WebSocket and REST chat messages is ordered, deduplicated and non-mutating', () => {
+  const existing = [{ id: 4, text: 'four' }, { id: 7, text: 'seven' }];
+  const incoming = [{ id: 6, text: 'six' }, { id: 1, text: 'one' }, { id: 7, text: 'seven' }];
+  assert.deepEqual(mergeMessages(existing, incoming).map(m => m.id), [1, 4, 6, 7]);
+  assert.deepEqual(existing.map(m => m.id), [4, 7]);
+  assert.deepEqual(incoming.map(m => m.id), [6, 1, 7]);
 });

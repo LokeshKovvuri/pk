@@ -282,3 +282,6 @@ button,.row button,.wide{transition:background-color .15s,box-shadow .15s}
 @media(min-width:1440px){.app-main,main.app-main:has(.social-page){margin-left:calc(224px + (100vw - 1344px)/2)}}
 @media(max-width:380px){.app-main,main.app-main:has(.social-page){padding-inline:10px}.hd{padding:19px 14px}.ac{padding:22px 16px}.seg button{font-size:12px}.nav button{font-size:9px}.nav button svg{width:19px;height:19px}.p,.person,.c{padding:12px}.act button{font-size:13px;padding:8px 9px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
+
+/* Respect hidden form controls even when their component has a display rule. */
+[hidden]{display:none!important}

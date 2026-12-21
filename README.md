@@ -96,6 +96,8 @@ The web app uses a desktop sidebar and a mobile bottom navigation, plus a coral/
 
 Use a **throwaway local database** for this test. Build the frontend with `npm ci && npm run build`, then run the backend locally on port 4177 with `DATABASE_URL=sqlite:///./pk_smoke.db`. With Python Playwright and Chromium installed, run `python frontend/test/responsive_smoke.py` from the repo root. Set `PK_CHROMIUM_PATH` to your Chromium executable when using a custom browser. The script refuses non-local URLs.
 
+The social regression also exercises actual friend requests, populated stories/feed, likes, private and shared promises, two-way chat, file attachments, and groups. Run the backend against another throwaway local database on port 4277, then run `python frontend/test/social_workflow_smoke.py` with Playwright installed (and `PK_CHROMIUM_PATH` if needed). It creates only synthetic accounts and data.
+
 ## Deploy for free
 
 You need a **Postgres database that does not expire** and **a host for the container**.
