@@ -573,3 +573,30 @@ def test_expired_stories_do_not_displace_posts_or_receive_views(client):
     assert [p["id"] for p in feed["posts"]] == [post["id"]]
     assert [p["id"] for p in feed["stories"]] == [active["id"]]
     assert client.post(f"/api/posts/{old_id}/view",headers=hb).status_code == 404
+
+
+def test_calendar_export_escapes_crlf_and_folds_utf8(client):
+    h, _ = register(client, "calendarunicode")
+    other, _ = register(client, "calendarprivate")
+    title = "Review, deploy; " + "తెలుగు" * 12
+    note = "Line one\rLine two\r\nLine three\nLiteral \\ path"
+    created = client.post("/api/promises", headers=h, json={
+        "direction": "mine", "text": title, "person": "Sam",
+        "note": note, "due": "2026-12-26",
+    })
+    assert created.status_code == 201, created.text
+    response = client.get("/api/promises/export.ics", headers=h)
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].endswith('filename="promise-keeper.ics"')
+    assert response.headers["cache-control"] == "private, no-store"
+    raw_lines = response.content.split(b"\r\n")
+    assert all(b"\r" not in line and b"\n" not in line for line in raw_lines)
+    assert all(len(line) <= 75 for line in raw_lines)
+    assert any(line.startswith(b" ") for line in raw_lines)
+    unfolded = response.content.replace(b"\r\n ", b"").decode("utf-8")
+    expected_title = title.replace(",", "\\,").replace(";", "\\;")
+    assert f"SUMMARY:{expected_title}\r\n" in unfolded
+    assert "DESCRIPTION:With Sam: Line one\\nLine two\\nLine three\\nLiteral \\\\ path\r\n" in unfolded
+    assert unfolded.count("BEGIN:VEVENT\r\n") == 1
+    assert "BEGIN:VEVENT" not in client.get("/api/promises/export.ics", headers=other).text
+    assert client.get("/api/promises/export.ics").status_code == 401
