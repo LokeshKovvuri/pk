@@ -31,7 +31,26 @@ def _group_ids(db: Session, user: User) -> set[int]:
 
 
 def _clean_ics(value: str) -> str:
+    # RFC 5545 TEXT: literal line breaks must never create calendar properties.
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    value = "".join(c if c in "\t\n" or (ord(c) >= 32 and ord(c) != 127) else "\ufffd" for c in value)
     return value.replace("\\", "\\\\").replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
+
+
+def _fold_ics(line: str) -> str:
+    """Fold content lines at 75 UTF-8 octets, without splitting code points."""
+    parts: list[str] = []
+    fragment = ""
+    size = 0
+    for char in line:
+        char_size = len(char.encode("utf-8"))
+        if size + char_size > 75:
+            parts.append(fragment)
+            fragment, size = " ", 1
+        fragment += char
+        size += char_size
+    parts.append(fragment)
+    return "\r\n".join(parts)
 
 
 @router.get("/promises/export.csv")
@@ -58,8 +77,9 @@ def export_calendar(user: User = Depends(current_user), db: Session = Depends(ge
                       f"DTSTART;VALUE=DATE:{p.due:%Y%m%d}", f"SUMMARY:{_clean_ics(p.text)}",
                       f"DESCRIPTION:{_clean_ics('With ' + p.person + (': ' + p.note if p.note else ''))}", "END:VEVENT"])
     lines.append("END:VCALENDAR")
-    return Response("\r\n".join(lines) + "\r\n", media_type="text/calendar; charset=utf-8",
-                    headers={"Content-Disposition": 'attachment; filename="promise-keeper.ics"'})
+    return Response("\r\n".join(_fold_ics(line) for line in lines) + "\r\n", media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="promise-keeper.ics"',
+                             "Cache-Control": "private, no-store"})
 
 
 @router.get("/promises", response_model=list[PromiseOut])
